@@ -32,10 +32,12 @@ Each request shows where it is in that pipeline, live.
 
 - **Sign in with CWA.** No separate user database to manage. CWA admins are Readder admins.
 - **Discover page** with a featured pick, recommendations (unread books by authors you and the library already read), authors, and recently added books.
-- **Search books and authors** through Chaptarr's metadata, with covers, ratings, genres and descriptions.
+- **Smart search** over Chaptarr's metadata: series detected and ordered, popular editions first, summaries and study guides filtered out, and a best-match author card.
 - **Author pages** with the full bibliography, *Request all missing*, and (for admins) *Follow new releases* so Chaptarr grabs new books automatically.
 - **Request tracking** from Requested to Searching, Downloading (with progress), Available and On Kindle.
 - **Send books already in the library** to your Kindle in one tap.
+- **Profile page** to change your Kindle email and password (saved to CWA), toggle auto-send, and a 3-step Kindle setup guide.
+- **Ebooks only.** Every request is added to Chaptarr as an ebook, in your ebook root folder and profiles.
 - **Automatic Kindle delivery** to the eReader email each user set in their CWA profile. Users can turn it off per request.
 - **Admin view** with connection health for Chaptarr and CWA, everyone's requests, and the reader list.
 - **Installable PWA** for phones and desktops, with offline app shell and cached covers.
@@ -70,6 +72,7 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `CWA_USERNAME` / `CWA_PASSWORD` | no | — | Optional account used only to search the library over OPDS. Without it, Readder uses each reader's own session. |
 | `CALIBRE_DB_PATH` | no | — | Path to the Calibre library's `metadata.db` (mounted read-only). Used at send time to find CWA's id for the book, instead of OPDS. Recommended. |
 | `CWA_APP_DB_PATH` | no | — | Path to CWA's `app.db` (mounted read-only). Used to read each reader's Kindle email and admin role. |
+| `KINDLE_SENDER_EMAIL` | no | from `app.db` | The address CWA sends Kindle email from. Shown on each reader's Profile page so they can approve it at Amazon. Read from `app.db` automatically when it's mounted. |
 | `KINDLE_FORMAT` | no | `epub` | Preferred format to send. Falls back to azw3, mobi, kepub, then pdf. |
 | `KINDLE_CONVERT` | no | `0` | CWA's convert flag for Send to eReader (`0` sends the file as-is). |
 | `POLL_INTERVAL` | no | `60` | Seconds between checks of Chaptarr and CWA. |

@@ -1,4 +1,5 @@
 import asyncio
+import re
 import logging
 import sqlite3
 from datetime import datetime, timezone
@@ -8,11 +9,11 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from ..clients import calibre_db
-from ..clients.cwa import CWAAuthError, CWAError, CWASession
+from ..clients.cwa import CWAAuthError, CWAError, CWASession, update_profile
 from ..config import get_settings
 from ..db import get_session
-from ..library import save_session
-from ..models import User
+from ..library import save_session, user_session
+from ..models import Request, Status, User
 from ..security import COOKIE, current_user, make_token
 
 log = logging.getLogger("readder.auth")
@@ -79,12 +80,74 @@ def me(user: User = Depends(current_user)):
 
 
 class PrefsIn(BaseModel):
-    auto_send: bool
+    auto_send: bool | None = None
+    kindle_email: str | None = None
+
+
+class PasswordIn(BaseModel):
+    new_password: str
+
+
+def _sender() -> str:
+    cfg = get_settings()
+    if cfg.kindle_sender_email:
+        return cfg.kindle_sender_email
+    if cfg.cwa_app_db_path:
+        try:
+            return calibre_db.mail_sender(cfg.cwa_app_db_path)
+        except sqlite3.Error:
+            pass
+    return ""
+
+
+async def _with_cwa(user: User, session: Session, changes: dict[str, str]) -> str:
+    """Apply a change to the user's CWA profile using their stored CWA session."""
+    async with user_session(user) as sess:
+        try:
+            msg = await update_profile(sess, changes)
+        except CWAAuthError:
+            raise HTTPException(401, "Your CWA session has expired. Sign out and sign in again, then retry.")
+        except CWAError as e:
+            raise HTTPException(400, str(e))
+        save_session(user, sess)
+    session.add(user)
+    return msg
+
+
+@router.get("/profile")
+def profile(user: User = Depends(current_user), session: Session = Depends(get_session)):
+    reqs = session.exec(select(Request).where(Request.user_id == user.id)).all()
+    return {
+        **user_out(user),
+        "sender_email": _sender(),
+        "cwa_url": get_settings().cwa_url.rstrip("/"),
+        "stats": {
+            "requested": len(reqs),
+            "sent": sum(r.status == Status.sent for r in reqs),
+            "member_since": user.created_at,
+        },
+    }
 
 
 @router.patch("/me")
-def update_me(body: PrefsIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
-    user.auto_send = body.auto_send
+async def update_me(body: PrefsIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    if body.kindle_email is not None and body.kindle_email.strip() != user.kindle_email:
+        email = body.kindle_email.strip()
+        if email and not re.fullmatch(r"[^@\s]+@(kindle\.com|free\.kindle\.com|kindle\.cn|[^@\s]+\.[^@\s]+)", email):
+            raise HTTPException(400, "That doesn't look like an email address")
+        await _with_cwa(user, session, {"kindle_mail": email})
+        user.kindle_email = email
+    if body.auto_send is not None:
+        user.auto_send = body.auto_send
     session.add(user)
     session.commit()
     return user_out(user)
+
+
+@router.post("/password")
+async def change_password(body: PasswordIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    if len(body.new_password) < 8:
+        raise HTTPException(400, "Use at least 8 characters")
+    msg = await _with_cwa(user, session, {"password": body.new_password})
+    session.commit()
+    return {"ok": True, "message": msg}

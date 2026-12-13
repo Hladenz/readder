@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 from ..clients.chaptarr import ChaptarrClient, ChaptarrError, normalize_author, normalize_book
 from ..db import get_session
 from ..models import Request, User
+from ..search import best_author, clean_authors, rank_books
 from ..security import admin_user, current_user
 
 router = APIRouter(prefix="/api", tags=["books"])
@@ -45,20 +46,46 @@ def _annotate(books: list[dict], session: Session, user: User, library: list[dic
 
 @router.get("/books/search")
 async def search(q: str = Query(min_length=2), user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Merged, cleaned and ranked results from Chaptarr (see app/search.py)."""
     c = ChaptarrClient()
     try:
-        raw, authors_raw, (library, amap) = await asyncio.gather(c.lookup(q), c.author_lookup(q), _library(c))
+        mixed, lookup, (library, amap) = await asyncio.gather(
+            c.search(q), c.lookup(q), _library(c), return_exceptions=False
+        )
     except ChaptarrError as e:
         _fail(e)
     names = {i: a.get("authorName", "") for i, a in amap.items()}
-    books = [normalize_book(b, names) for b in raw if b.get("foreignBookId")][:40]
+    votes = {str(b.get("foreignBookId")): b for b in lookup}
+
+    books, seen = [], set()
+    for raw in [i["book"] for i in mixed if i.get("book")] + lookup:
+        fid = str(raw.get("foreignBookId") or "")
+        if not fid or fid in seen:
+            continue
+        seen.add(fid)
+        b = normalize_book(raw, names)
+        if extra := votes.get(fid):  # /search lacks popularity; /book/lookup has it
+            b["votes"] = b["votes"] or (extra.get("ratings") or {}).get("votes") or 0
+            b["rating"] = b["rating"] or (extra.get("ratings") or {}).get("value")
+        books.append(b)
+    raw_books = books
+    books = rank_books(books, q)[:48]
+
     by_foreign = {a.get("foreignAuthorId"): a for a in amap.values()}
-    authors = []
-    for a in authors_raw[:12]:
-        known = by_foreign.get(a.get("foreignAuthorId"))
-        merged = normalize_author({**a, **known, "images": known.get("images") or a.get("images")} if known else a)
-        authors.append(merged)
-    return {"books": _annotate(books, session, user, library), "authors": authors}
+    authors, seen_a = [], set()
+    for raw in [i["author"] for i in mixed if i.get("author")]:
+        fa = raw.get("foreignAuthorId")
+        if fa in seen_a:
+            continue
+        seen_a.add(fa)
+        known = by_foreign.get(fa)
+        authors.append(normalize_author({**raw, **known, "images": known.get("images") or raw.get("images")} if known else raw))
+    authors = clean_authors(authors, raw_books)
+    # authors with books in the results first, then the rest
+    in_results = Counter(b["author"] for b in books)
+    authors.sort(key=lambda a: in_results[a["name"]], reverse=True)
+    top = best_author(authors, q)
+    return {"books": _annotate(books, session, user, library), "authors": authors[:18], "top_author": top}
 
 
 @router.get("/discover")
@@ -120,16 +147,25 @@ async def author(author_id: int, user: User = Depends(current_user), session: Se
 
 @router.get("/authors/lookup/{foreign_author_id}")
 async def author_lookup(foreign_author_id: str, name: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
-    """An author not in the library yet: their details plus the books Chaptarr's metadata lists for them."""
+    """An author not in the library yet: their details plus every book Chaptarr's search lists for them."""
     c = ChaptarrClient()
     try:
-        found, raw, (library, _) = await asyncio.gather(c.author_lookup(name), c.lookup(name), _library(c))
+        mixed, lookup, (library, _) = await asyncio.gather(c.search(name), c.lookup(name), _library(c))
     except ChaptarrError as e:
         _fail(e)
-    a = next((x for x in found if str(x.get("foreignAuthorId")) == foreign_author_id), None)
+    a = next((i["author"] for i in mixed if i.get("author") and str(i["author"].get("foreignAuthorId")) == foreign_author_id), None)
     if not a:
         raise HTTPException(404, "Author not found in Chaptarr's metadata")
-    books = [normalize_book(b) for b in raw if str((b.get("author") or {}).get("foreignAuthorId")) == foreign_author_id]
+    raws = [i["book"] for i in mixed if i.get("book")] + lookup
+    seen, books = set(), []
+    for r in raws:
+        fid = str(r.get("foreignBookId") or "")
+        same = str((r.get("author") or {}).get("foreignAuthorId")) == foreign_author_id or (r.get("author") or {}).get("authorName") == a.get("authorName")
+        if fid and same and fid not in seen:
+            seen.add(fid)
+            books.append(normalize_book(r))
+    books = [b for b in rank_books(books, name)]
+    books.sort(key=lambda b: (b["series"] or "~", b["series_number"] or 0, -(b["year"] or 0)))
     return {"author": normalize_author(a), "books": _annotate(books, session, user, library)}
 
 
@@ -139,7 +175,9 @@ async def follow(author_id: int, follow: bool = True, _: User = Depends(admin_us
     c = ChaptarrClient()
     try:
         a = await c.author(author_id)
-        a.update(monitored=True if follow else a.get("monitored"), monitorNewItems="all" if follow else "none")
+        mode = "all" if follow else "none"
+        a.update(monitored=True if follow else a.get("monitored"), monitorNewItems=mode, ebookMonitorNewItems=mode,
+                 ebookMonitored=True if follow else a.get("ebookMonitored"))
         return normalize_author(await c.update_author(a))
     except ChaptarrError as e:
         _fail(e)
@@ -148,7 +186,7 @@ async def follow(author_id: int, follow: bool = True, _: User = Depends(admin_us
 @router.get("/image")
 async def image(u: str, _: User = Depends(current_user)):
     """Proxy Chaptarr's local MediaCover images, which need the API key."""
-    if "/MediaCover/" not in u or ".." in u or not u.startswith("/"):
+    if not ("/MediaCover/" in u or "/MediaCoverProxy/" in u) or ".." in u or not u.startswith("/"):
         raise HTTPException(400, "Unsupported image path")
     try:
         r = await ChaptarrClient().image(u)

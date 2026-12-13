@@ -35,6 +35,7 @@ def test_full_flow():
     login = respx.post("http://cwa/login").respond(302, headers={"location": "/", "set-cookie": "session=abc; Path=/"})
     respx.get("http://cwa/me").respond(200, text=ME_HTML)
     respx.get(url__regex=r"http://chaptarr/api/v1/book/lookup.*").respond(200, json=LOOKUP)
+    respx.get(url__regex=r"http://chaptarr/api/v1/search.*").respond(200, json=[{"book": LOOKUP[0]}, {"author": {"foreignAuthorId": "58", "authorName": "Frank Herbert", "images": [{"coverType": "poster", "url": "/MediaCover/1/poster.jpg"}]}}])
     respx.get("http://chaptarr/api/v1/rootfolder").respond(200, json=[{"path": "/books"}])
     respx.get("http://chaptarr/api/v1/qualityprofile").respond(200, json=[{"id": 1, "name": "eBook"}])
     respx.get("http://chaptarr/api/v1/metadataprofile").respond(200, json=[{"id": 2, "name": "Std"}])

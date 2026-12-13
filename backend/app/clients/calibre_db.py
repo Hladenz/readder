@@ -47,3 +47,10 @@ def user_profile(path: str, username: str) -> dict | None:
     if not row:
         return None
     return {"kindle_email": row["kindle_mail"] or "", "is_admin": bool((row["role"] or 0) & ROLE_ADMIN)}
+
+
+def mail_sender(path: str) -> str:
+    """The address CWA sends Kindle email from (Admin > Email server settings)."""
+    with closing(_connect(path)) as conn:
+        row = conn.execute("SELECT mail_from FROM settings LIMIT 1").fetchone()
+    return (row["mail_from"] or "") if row else ""

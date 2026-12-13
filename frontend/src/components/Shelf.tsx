@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, UserRound } from "lucide-react";
-import { authorPath, type Author, type Book } from "../api";
+import { authorPath, seriesLabel, type Author, type Book } from "../api";
 import Cover from "./Cover";
 import { StatusPill } from "./StatusTrail";
 
@@ -17,6 +17,7 @@ export function BookTile({ b, onOpen }: { b: Book; onOpen: (b: Book) => void }) 
         </div>
       </div>
       <p className="mt-6 line-clamp-2 font-serif text-[15px] leading-snug font-medium">{b.title}</p>
+      {b.series && <p className="mt-0.5 truncate text-[12px] font-medium text-brass/90">{seriesLabel(b)}</p>}
       <p className="mt-0.5 truncate text-[13px] text-dust">{b.author}{b.year ? `, ${b.year}` : ""}</p>
     </button>
   );

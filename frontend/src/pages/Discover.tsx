@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Loader2, Search, Star, X } from "lucide-react";
-import { api, authorPath, type Author, type Book, type Discover as D, type Req } from "../api";
+import { BookOpen, Loader2, Search, Send, Star, X } from "lucide-react";
+import { api, authorPath, type Author, type Book, type Discover as D, type Req, type SearchResult } from "../api";
 import { useMe } from "../auth";
 import Cover from "../components/Cover";
 import BookSheet from "../components/BookSheet";
 import { StatusPill } from "../components/StatusTrail";
-import { AuthorChip, AuthorRow, BookGrid, BookRow, RowSkeleton, Section } from "../components/Shelf";
+import { AuthorPhoto, AuthorRow, BookGrid, BookRow, RowSkeleton, Section } from "../components/Shelf";
 
 function useDebounced(v: string, ms = 350) {
   const [d, setD] = useState(v);
@@ -74,25 +74,50 @@ function OnTheWay({ reqs }: { reqs: Req[] }) {
   );
 }
 
+function TopAuthor({ a, books, onOpen }: { a: Author; books: Book[]; onOpen: (b: Book) => void }) {
+  const theirs = books.filter((b) => b.author === a.name).slice(0, 6);
+  return (
+    <div className="mb-12 grid gap-6 rounded-3xl bg-shelf/80 p-5 ring-1 ring-paper/5 sm:p-7 lg:grid-cols-[auto_1fr] lg:items-center">
+      <Link to={authorPath(a)} className="group flex items-center gap-5">
+        <span className="grid size-24 shrink-0 place-items-center overflow-hidden rounded-full bg-moss ring-2 ring-brass/40 group-hover:ring-brass sm:size-28">
+          <AuthorPhoto src={a.image_url} size={40} />
+        </span>
+        <span>
+          <span className="block text-sm text-dust">Author</span>
+          <span className="block font-serif text-3xl font-semibold group-hover:text-brass-hi">{a.name}</span>
+          <span className="mt-2 inline-block rounded-lg px-3 py-1.5 text-sm font-medium ring-1 ring-paper/20 group-hover:bg-paper/10">See all their books</span>
+        </span>
+      </Link>
+      {theirs.length > 0 && (
+        <div className="scroll-row flex gap-3 overflow-x-auto lg:justify-end">
+          {theirs.map((b) => (
+            <button key={b.foreign_book_id} onClick={() => onOpen(b)} className="w-20 shrink-0 transition-transform hover:-translate-y-1" aria-label={b.title}>
+              <Cover src={b.cover_url} title={b.title} author={b.author} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SearchResults({ term, onOpen }: { term: string; onOpen: (b: Book) => void }) {
-  const [tab, setTab] = useState<"books" | "authors">("books");
-  const q = useQuery({ queryKey: ["search", term], queryFn: () => api<{ books: Book[]; authors: Author[] }>(`/books/search?q=${encodeURIComponent(term)}`) });
+  const q = useQuery({ queryKey: ["search", term], queryFn: () => api<SearchResult>(`/books/search?q=${encodeURIComponent(term)}`) });
   if (q.isLoading) return <div className="mt-10"><RowSkeleton /></div>;
   if (q.error) return <p className="mt-10 text-rust">{(q.error as Error).message}</p>;
-  const { books = [], authors = [] } = q.data ?? {};
-  const t = (k: typeof tab) => `rounded-lg px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-brass text-ink" : "text-dust hover:text-paper"}`;
+  const { books = [], authors = [], top_author } = q.data ?? ({} as SearchResult);
+  const others = authors.filter((a) => a.foreign_author_id !== top_author?.foreign_author_id);
+  if (!books.length && !authors.length)
+    return <p className="mt-10 text-dust">Nothing matches “{term}”. Check the spelling, or try just the title or the author's surname.</p>;
   return (
     <section className="mt-8">
-      <div className="mb-8 flex items-center gap-4">
-        <div className="flex rounded-xl bg-moss/60 p-1 ring-1 ring-paper/10">
-          <button className={t("books")} onClick={() => setTab("books")}>Books <span className="opacity-70">{books.length}</span></button>
-          <button className={t("authors")} onClick={() => setTab("authors")}>Authors <span className="opacity-70">{authors.length}</span></button>
-        </div>
-      </div>
-      {tab === "books" ? (books.length ? <BookGrid books={books} onOpen={onOpen} />
-        : <p className="text-dust">No books match “{term}”. Try the author's surname or fewer words.</p>)
-        : authors.length ? <div className="flex flex-wrap gap-x-4 gap-y-8">{authors.map((a) => <AuthorChip key={a.foreign_author_id} a={a} />)}</div>
-        : <p className="text-dust">No authors match “{term}”.</p>}
+      {top_author && <TopAuthor a={top_author} books={books} onOpen={onOpen} />}
+      {books.length > 0 && (
+        <Section title="Books" hint={`${books.length} matches, best first`}>
+          <BookGrid books={books} onOpen={onOpen} />
+        </Section>
+      )}
+      {others.length > 0 && <Section title={top_author ? "Other authors" : "Authors"}><AuthorRow authors={others} /></Section>}
     </section>
   );
 }
@@ -128,6 +153,15 @@ export default function Discover() {
             : q && <button onClick={() => setQ("")} className="absolute top-1/2 right-4 -translate-y-1/2 text-dust hover:text-paper" aria-label="Clear search"><X size={18} /></button>}
         </div>
       </div>
+
+      {me && !me.kindle_email && (
+        <Link to="/profile" className="mt-6 flex items-center gap-4 rounded-2xl bg-brass/10 p-4 ring-1 ring-brass/30 hover:bg-brass/15">
+          <Send size={20} className="shrink-0 text-brass" />
+          <span className="flex-1"><span className="font-medium">Get books on your Kindle automatically.</span>{" "}
+            <span className="text-dust">It takes about two minutes to set up.</span></span>
+          <span className="text-sm font-semibold text-brass">Set up</span>
+        </Link>
+      )}
 
       {term.length >= 2 ? <SearchResults term={term} onOpen={setOpen} /> : (
         <div className="mt-6">

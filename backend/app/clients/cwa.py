@@ -137,3 +137,64 @@ class CWASession:
             if m.get("type") == "danger":
                 raise CWAError(m.get("message", "CWA refused to send"))
         return "; ".join(m.get("message", "") for m in msgs) or "queued"
+
+
+def _profile_form(html: str):
+    """The /me form, and every field it would submit as-is (checked boxes, selected options, values)."""
+    soup = BeautifulSoup(html, "html.parser")
+    anchor = soup.find("input", {"name": "kindle_mail"}) or soup.find("input", {"name": "email"})
+    form = anchor.find_parent("form") if anchor else soup.find("form")
+    if not form:
+        raise CWAError("Couldn't find the profile form on CWA's /me page")
+    fields: list[tuple[str, str]] = []
+    for el in form.find_all(["input", "select", "textarea"]):
+        name = el.get("name")
+        if not name or el.get("disabled") is not None:
+            continue
+        if el.name == "select":
+            opt = el.find("option", selected=True) or el.find("option")
+            if opt is not None:
+                fields.append((name, opt.get("value", opt.text)))
+        elif el.name == "textarea":
+            fields.append((name, el.text))
+        elif el.get("type") in ("checkbox", "radio"):
+            if el.get("checked") is not None:
+                fields.append((name, el.get("value", "on")))
+        elif el.get("type") not in ("submit", "button", "file"):
+            fields.append((name, el.get("value", "")))
+    return form, fields
+
+
+def _flash(html: str) -> tuple[list[str], list[str]]:
+    soup = BeautifulSoup(html, "html.parser")
+    def texts(sel):
+        return [t.get_text(" ", strip=True) for t in soup.select(sel) if t.get_text(strip=True)]
+    return texts(".alert-danger, #flash_danger"), texts(".alert-success, #flash_success")
+
+
+async def update_profile(sess: "CWASession", changes: dict[str, str]) -> str:
+    """Submit CWA's own profile form with only `changes` altered, so nothing else gets reset."""
+    page = await sess._get("/me")
+    if page.status_code != 200:
+        raise CWAAuthError("CWA session expired")
+    form, fields = _profile_form(page.text)
+    names = {n for n, _ in fields}
+    if "password" in changes and "password" not in names:
+        raise CWAError("Your CWA account isn't allowed to change its password. Ask an admin.")
+    data: dict[str, str | list[str]] = {}
+    for n, v in [(n, v) for n, v in fields if n not in changes and n != "password"] + list(changes.items()):
+        if n in data:  # repeated names (multi-selects) become lists
+            data[n] = [*data[n], v] if isinstance(data[n], list) else [data[n], v]
+        else:
+            data[n] = v
+    action = form.get("action") or "/me"
+    try:
+        r = await sess.client.post(action, data=data, follow_redirects=True)
+    except httpx.HTTPError as e:
+        raise CWAError(f"CWA unreachable: {e}") from e
+    if r.status_code >= 400:
+        raise CWAError(f"CWA rejected the change ({r.status_code})")
+    errors, ok = _flash(r.text)
+    if errors:
+        raise CWAError(errors[0])
+    return ok[0] if ok else "Saved"

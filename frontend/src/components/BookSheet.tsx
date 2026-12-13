@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Check, Loader2, Send, Star, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, authorPath, requestBody, type Book, type Req } from "../api";
+import { api, authorPath, requestBody, seriesLabel, type Book, type Req } from "../api";
 import { useMe } from "../auth";
 import Cover from "./Cover";
 import { StatusPill } from "./StatusTrail";
@@ -46,6 +46,8 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
         <div className="relative grid gap-6 p-6 pt-10 sm:grid-cols-[200px_1fr] sm:gap-8 sm:p-8">
           <Cover src={book.cover_url} title={book.title} author={book.author} className="mx-auto w-40 sm:w-full" />
           <div className="min-w-0">
+            {book.series && <p className="mb-2 text-sm font-medium text-brass">{seriesLabel(book)}</p>}
+            {book.series && <p className="mb-2 text-sm font-medium text-brass">{seriesLabel(book)}</p>}
             <h2 className="font-serif text-3xl leading-[1.1] font-semibold text-balance sm:text-4xl">{book.title}</h2>
             <p className="mt-2 text-lg text-dust">by{" "}
               <Link to={authorPath(book)} onClick={onClose} className="text-paper underline decoration-brass/50 underline-offset-4 hover:decoration-brass">{book.author}</Link>

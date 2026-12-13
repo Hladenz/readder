@@ -3,13 +3,17 @@ export type Status = "requested" | "searching" | "downloading" | "imported" | "i
 export type Book = {
   foreign_book_id: string; title: string; author: string; author_id: number | null; foreign_author_id: string;
   overview: string; cover_url: string; year: number | null; rating: number | null; votes: number;
-  pages: number | null; genres: string[]; has_file: boolean;
+  pages: number | null; genres: string[]; has_file: boolean; series: string; series_number: number | null;
   request: { id: number; status: Status; mine: boolean } | null;
 };
 export type Author = {
   id: number | null; foreign_author_id: string; name: string; overview: string; image_url: string;
   book_count: number; available_count: number; monitored: boolean; follows_new: boolean; genres: string[]; rating: number | null;
 };
+export type SearchResult = { books: Book[]; authors: Author[]; top_author: Author | null };
+export type Profile = User & { sender_email: string; cwa_url: string; stats: { requested: number; sent: number; member_since: string } };
+export const seriesLabel = (b: Pick<Book, "series" | "series_number">) =>
+  b.series ? (b.series_number != null ? `${b.series} #${b.series_number}` : b.series) : "";
 export type Discover = { featured: Book | null; recommended: Book[]; recent: Book[]; authors: Author[]; stats: { books: number; authors: number } };
 
 export const authorPath = (a: { id?: number | null; author_id?: number | null; foreign_author_id: string; name?: string; author?: string }) => {

@@ -48,7 +48,7 @@ def normalize_author(a: dict) -> dict:
         "book_count": stats.get("bookCount") or stats.get("totalBookCount") or 0,
         "available_count": stats.get("bookFileCount") or 0,
         "monitored": bool(a.get("monitored")),
-        "follows_new": (a.get("monitorNewItems") or "none") != "none",
+        "follows_new": (a.get("ebookMonitorNewItems") or a.get("monitorNewItems") or "none") != "none",
         "genres": a.get("genres") or [],
         "rating": (a.get("ratings") or {}).get("value"),
     }
@@ -59,10 +59,19 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
     author = book.get("author") or {}
     release = book.get("releaseDate") or ""
     stats = book.get("statistics") or {}
+    from ..search import split_series
+
+    title, series, number = split_series(book.get("title") or "", book.get("seriesTitle") or "")
+    if not release:  # Chaptarr sometimes only dates the editions
+        release = next((e.get("releaseDate") for e in book.get("editions") or [] if e.get("releaseDate")), "") or ""
     return {
         "foreign_book_id": str(book.get("foreignBookId") or ""),
         "chaptarr_id": book.get("id") or None,
-        "title": book.get("title") or "",
+        "title": title,
+        "full_title": book.get("title") or "",
+        "series": series,
+        "series_number": number,
+        "omnibus": bool(book.get("isOmnibus")),
         "author": author.get("authorName") or (author_names or {}).get(book.get("authorId"), "") or book.get("authorTitle") or "",
         "author_id": book.get("authorId") or author.get("id") or None,
         "foreign_author_id": str(author.get("foreignAuthorId") or ""),
@@ -74,7 +83,7 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
         "rating": (book.get("ratings") or {}).get("value"),
         "pages": book.get("pageCount"),
         "genres": book.get("genres") or [],
-        "has_file": bool(stats.get("bookFileCount")),
+        "has_file": bool(stats.get("bookFileCount") or book.get("hasFiles")),
     }
 
 
@@ -158,54 +167,73 @@ class ChaptarrClient:
     async def command(self, name: str, **body) -> dict:
         return await self._req("POST", "/command", json={"name": name, **body})
 
+    async def search(self, term: str) -> list[dict]:
+        """Chaptarr's combined search: [{"book": {...}} | {"author": {...}}], richer than /book/lookup."""
+        return await self._req("GET", "/search", params={"term": term}) or []
+
     async def _defaults(self) -> tuple[str, int, int]:
+        """Ebook root folder and profiles: env overrides, else the root folder Chaptarr marks as the ebook default."""
         cfg = get_settings()
-        root = cfg.chaptarr_root_folder
-        if not root:
-            folders = await self.root_folders()
-            if not folders:
-                raise ChaptarrError("Chaptarr has no root folder configured")
-            root = folders[0]["path"]
-        qp = cfg.chaptarr_quality_profile_id or (await self.quality_profiles())[0]["id"]
-        mp = cfg.chaptarr_metadata_profile_id or (await self.metadata_profiles())[0]["id"]
-        return root, qp, mp
+        folders = await self.root_folders()
+        ebook_folders = [f for f in folders if f.get("isEffectiveDefaultEbook")] or folders
+        if cfg.chaptarr_root_folder:
+            folder = next((f for f in folders if f["path"].rstrip("/") == cfg.chaptarr_root_folder.rstrip("/")), {"path": cfg.chaptarr_root_folder})
+        elif ebook_folders:
+            folder = ebook_folders[0]
+        else:
+            raise ChaptarrError("Chaptarr has no root folder configured")
+        qp = cfg.chaptarr_quality_profile_id or folder.get("ebookQualityProfileId") or (await self.quality_profiles())[0]["id"]
+        mp = cfg.chaptarr_metadata_profile_id or folder.get("ebookMetadataProfileId") or (await self.metadata_profiles())[0]["id"]
+        return folder["path"], qp, mp
+
+    async def find_book(self, foreign_book_id: str, term: str) -> dict | None:
+        """Chaptarr's own resource for a book: library first, then search, then lookup."""
+        known = next((b for b in await self.books() if str(b.get("foreignBookId")) == foreign_book_id), None)
+        if known:
+            return known
+        for item in await self.search(term):
+            if str((item.get("book") or {}).get("foreignBookId")) == foreign_book_id:
+                return item["book"]
+        for q in (term, foreign_book_id):
+            hit = next((b for b in await self.lookup(q) if str(b.get("foreignBookId")) == foreign_book_id), None)
+            if hit:
+                return hit
+        return None
 
     async def request_book(self, foreign_book_id: str, term: str) -> dict:
-        """Add (or monitor + search) a book. Returns the Chaptarr book resource.
+        """Add (or monitor + search) a book as an EBOOK. Returns the Chaptarr book resource.
 
-
-        `term` is the search text the user saw the book under (title + author); we re-run
-        the lookup so we post Chaptarr's own full resource back to it.
+        `term` is the text the user saw the book under (title + author), used to find
+        Chaptarr's full resource so we can post it back.
         """
-        book = None
-        for q in (term, foreign_book_id):
-            results = await self.lookup(q)
-            book = next((b for b in results if str(b.get("foreignBookId")) == foreign_book_id), None)
-            if book:
-                break
+        book = await self.find_book(foreign_book_id, term)
         if book is None:
             raise ChaptarrError("Book not found in Chaptarr metadata")
-
         clear_cache()
-        if not book.get("id"):  # lookup may not flag books Chaptarr already tracks
-            known = next((b for b in await self.books() if str(b.get("foreignBookId")) == foreign_book_id), None)
-            if known:
-                book = known
-        if book.get("id"):  # already known to Chaptarr: monitor and search
-            await self._req("PUT", "/book/monitor", json={"bookIds": [book["id"]], "monitored": True})
+
+        if book.get("id"):  # already in Chaptarr: make sure the ebook is monitored, then search
+            updated = {**book, "monitored": True, "ebookMonitored": True, "mediaType": "ebook"}
+            try:
+                book = await self._req("PUT", f"/book/{book['id']}", json=updated) or updated
+            except ChaptarrError:
+                await self._req("PUT", "/book/monitor", json={"bookIds": [book["id"]], "monitored": True})
             await self.command("BookSearch", bookIds=[book["id"]])
             return book
 
         root, qp, mp = await self._defaults()
         author = dict(book.get("author") or {})
+        for k in ("audiobookRootFolderPath", "audiobookQualityProfileId", "audiobookMetadataProfileId", "audiobookFolder"):
+            author.pop(k, None)
         author.update(
-            qualityProfileId=qp,
-            metadataProfileId=mp,
-            rootFolderPath=root,
-            monitored=True,
-            monitorNewItems="none",
+            # Chaptarr's ebook-specific fields...
+            ebookRootFolderPath=root, ebookQualityProfileId=qp, ebookMetadataProfileId=mp,
+            ebookMonitored=True, ebookMonitorNewItems="none", lastSelectedMediaType="ebook",
+            # ...plus the Readarr-style ones, which Chaptarr also accepts
+            rootFolderPath=root, qualityProfileId=qp, metadataProfileId=mp,
+            monitored=True, monitorNewItems="none",
             addOptions={"monitor": "none", "searchForMissingBooks": False},
         )
-        payload = dict(book)
-        payload.update(author=author, monitored=True, addOptions={"searchForNewBook": True})
+        payload = {**book, "author": author, "mediaType": "ebook", "monitored": True,
+                   "ebookMonitored": True, "audiobookMonitored": False,
+                   "addOptions": {"searchForNewBook": True}}
         return await self._req("POST", "/book", json=payload)
