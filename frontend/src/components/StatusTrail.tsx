@@ -34,7 +34,7 @@ export default function StatusTrail({ status, progress }: { status: Status; prog
         const done = at > i || status === "sent";
         const current = at === i && status !== "sent";
         return (
-          <li key={s.key} className="relative flex flex-1 flex-col items-center text-center">
+          <li key={s.key} className="relative flex min-w-0 flex-1 flex-col items-center text-center">
             {i > 0 && (
               <span className="absolute top-[9px] right-1/2 h-[3px] w-full -translate-y-1/2 rounded-full bg-paper/10" aria-hidden>
                 <span className="block h-full rounded-full bg-brass transition-[width] duration-700"
@@ -45,7 +45,7 @@ export default function StatusTrail({ status, progress }: { status: Status; prog
               done ? "border-brass bg-brass" : current ? "border-brass bg-ink" : "border-paper/20 bg-ink"}`}>
               {current && <span className="size-1.5 rounded-full bg-brass-hi animate-pulse" />}
             </span>
-            <span className={`mt-2 text-[11px] leading-tight ${done || current ? "text-paper" : "text-dust/60"}`}>
+            <span className={`mt-2 text-[11px] leading-tight ${current ? "" : "hidden sm:block"} ${done || current ? "text-paper" : "text-dust/60"}`}>
               {s.label}{current && s.key === "downloading" && progress > 0 ? ` ${Math.round(progress * 100)}%` : ""}
             </span>
           </li>

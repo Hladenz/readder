@@ -55,11 +55,11 @@ export default function Author() {
       <div className="relative">
       <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-dust hover:text-paper"><ArrowLeft size={16} /> Discover</Link>
 
-      <header className="mt-6 grid gap-8 md:grid-cols-[auto_1fr] md:items-start">
+      <header className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-8 md:grid-cols-[auto_minmax(0,1fr)] md:items-start">
         <div className="grid size-40 place-items-center overflow-hidden rounded-full bg-moss ring-4 ring-brass/40 md:size-48">
           <AuthorPhoto src={a.image_url} size={56} />
         </div>
-        <div className="max-w-3xl">
+        <div className="min-w-0 max-w-3xl">
           <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">{a.name}</h1>
           <p className="mt-2 text-dust">
             {a.id ? `${available} of ${books.length} books in the library` : "Not in the library yet"}
@@ -67,7 +67,7 @@ export default function Author() {
           </p>
           {bioText && (
             <div className="mt-4">
-              <p className={`max-w-prose font-serif leading-relaxed text-paper/85 ${bio ? "" : "line-clamp-3"}`}>{bioText}</p>
+              <p className={`max-w-prose font-serif leading-relaxed break-words text-paper/85 ${bio ? "" : "line-clamp-3"}`}>{bioText}</p>
               {bioText.length > 260 && <button onClick={() => setBio(!bio)} className="mt-1 text-sm text-brass hover:text-brass-hi">{bio ? "Show less" : "Read more"}</button>}
             </div>
           )}

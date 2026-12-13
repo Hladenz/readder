@@ -23,7 +23,7 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
   const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-dust ring-1 ring-paper/10 hover:bg-moss hover:text-paper disabled:opacity-50";
 
   return (
-    <li className="grid grid-cols-[64px_1fr] gap-4 rounded-2xl bg-shelf/80 p-4 ring-1 ring-paper/5 sm:grid-cols-[84px_1fr] sm:gap-6 sm:p-5">
+    <li className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-4 rounded-2xl bg-shelf/80 p-4 ring-1 ring-paper/5 sm:grid-cols-[84px_minmax(0,1fr)] sm:gap-x-6 sm:p-5">
       <Cover src={r.cover_url} title={r.title} author={r.author} />
       <div className="min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -35,6 +35,8 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
           </div>
           <StatusPill status={r.status} />
         </div>
+      </div>
+      <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
         {r.status !== "failed" && <div className="mt-5"><StatusTrail status={r.status} progress={r.progress} /></div>}
         {r.status === "sent" && (
           <p className="mt-4 text-sm text-dust">

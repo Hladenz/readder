@@ -20,7 +20,7 @@ function CopyText({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <button onClick={() => { navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }}
-      className="inline-flex items-center gap-2 rounded-lg bg-ink/70 px-3 py-2 font-mono text-sm text-paper ring-1 ring-paper/10 hover:ring-brass">
+      className="inline-flex max-w-full items-center gap-2 rounded-lg bg-ink/70 px-3 py-2 text-left font-mono text-sm break-all text-paper ring-1 ring-paper/10 hover:ring-brass">
       {text} {done ? <Check size={15} className="text-brass" /> : <Copy size={15} className="text-dust" />}
     </button>
   );
@@ -35,13 +35,13 @@ function KindleSetup({ p }: { p: P }) {
     onSuccess: (u) => { qc.setQueryData(["me"], u); qc.invalidateQueries({ queryKey: ["profile"] }); },
   });
   const step = (n: number, done: boolean, title: string, body: React.ReactNode) => (
-    <li className="grid grid-cols-[32px_1fr] gap-4">
+    <li className="grid grid-cols-[32px_minmax(0,1fr)] gap-4">
       <span className={`grid size-8 place-items-center rounded-full text-sm font-semibold ${done ? "bg-brass text-ink" : "bg-moss text-paper ring-1 ring-paper/15"}`}>
         {done ? <Check size={16} /> : n}
       </span>
       <div className="pb-7">
         <p className="font-medium">{title}</p>
-        <div className="mt-2 text-sm leading-relaxed text-dust">{body}</div>
+        <div className="mt-2 text-sm leading-relaxed break-words text-dust">{body}</div>
       </div>
     </li>
   );
@@ -121,13 +121,13 @@ export default function Profile({ onLogout }: { onLogout: () => void }) {
   const { data: p, isLoading, error } = useQuery({ queryKey: ["profile"], queryFn: () => api<P>("/auth/profile") });
   if (isLoading) return <div className="h-64 animate-pulse rounded-3xl bg-shelf/70" />;
   if (error || !p) return <p className="text-rust">{(error as Error)?.message}</p>;
-  const since = new Date(p.stats.member_since + (p.stats.member_since.endsWith("Z") ? "" : "Z"));
+  const since = new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(p.stats.member_since) ? p.stats.member_since : p.stats.member_since + "Z");
 
   return (
     <div>
       <header className="flex flex-wrap items-center gap-5">
         <span className="grid size-20 place-items-center rounded-full bg-brass font-serif text-4xl font-semibold text-ink">{p.username[0]?.toUpperCase()}</span>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <h1 className="font-serif text-4xl font-semibold tracking-tight">{p.username}</h1>
           <p className="mt-1 text-dust">
             {p.stats.requested} {p.stats.requested === 1 ? "book" : "books"} requested, {p.stats.sent} sent to Kindle. Reading here since {since.toLocaleDateString(undefined, { month: "long", year: "numeric" })}.
@@ -138,7 +138,7 @@ export default function Profile({ onLogout }: { onLogout: () => void }) {
         </button>
       </header>
 
-      <div className="mt-10 grid gap-6 xl:grid-cols-[1.4fr_1fr] xl:items-start">
+      <div className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] xl:items-start">
         <KindleSetup p={p} />
         <div className="space-y-6">
           <PasswordCard />

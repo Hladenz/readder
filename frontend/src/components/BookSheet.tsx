@@ -92,10 +92,10 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
                     Request book
                   </button>
                   <label className="mt-3 flex cursor-pointer items-center gap-3 text-sm text-dust">
-                    <input type="checkbox" checked={toKindle} onChange={(e) => setToKindle(e.target.checked)} className="size-4 accent-[#c9a35c]" />
-                    <Send size={14} />
-                    {me?.kindle_email ? <>Send to <span className="text-paper">{me.kindle_email}</span> when it arrives</>
-                      : "Send to my Kindle (add a Kindle email in your CWA profile first)"}
+                    <input type="checkbox" checked={toKindle} onChange={(e) => setToKindle(e.target.checked)} className="size-4 shrink-0 accent-[#c9a35c]" />
+                    <Send size={14} className="shrink-0" />
+                    <span className="min-w-0">{me?.kindle_email ? <>Send to <span className="break-all text-paper">{me.kindle_email}</span> when it arrives</>
+                      : "Send to my Kindle (add a Kindle email in your CWA profile first)"}</span>
                   </label>
                   {req.error && <p className="mt-3 text-sm text-rust">{req.error.message}</p>}
                 </>

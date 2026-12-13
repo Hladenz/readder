@@ -31,7 +31,9 @@ body { min-height: 100dvh; background:
 .book img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 
-.scroll-row { scrollbar-width: none; scroll-snap-type: x proximity; }
+.scroll-row { scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-inline: 1.25rem; }
+@media (min-width: 640px) { .scroll-row { scroll-padding-inline: 2rem; } }
+@media (min-width: 1024px) { .scroll-row { scroll-padding-inline: 3rem; } }
 .scroll-row::-webkit-scrollbar { display: none; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }

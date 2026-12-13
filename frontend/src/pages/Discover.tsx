@@ -117,7 +117,7 @@ function SearchResults({ term, onOpen }: { term: string; onOpen: (b: Book) => vo
       {notice && <p className="mb-6 rounded-xl bg-brass/10 px-4 py-3 text-sm text-paper/90 ring-1 ring-brass/25">{notice}</p>}
       {top_author && <TopAuthor a={top_author} books={books} onOpen={onOpen} />}
       {books.length > 0 && (
-        <Section title="Books" hint={`${books.length} matches, best first`}>
+        <Section title="Books" hint={`${books.length} ${books.length === 1 ? "match" : "matches"}, best first`}>
           <BookGrid books={books} onOpen={onOpen} />
         </Section>
       )}
