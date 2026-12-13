@@ -5,6 +5,10 @@
 <h1 align="center">Readder</h1>
 
 <p align="center">
+  <a href="https://github.com/Hladenz/readder/actions/workflows/docker.yml"><img src="https://github.com/Hladenz/readder/actions/workflows/docker.yml/badge.svg" alt="Docker image build"></a>
+</p>
+
+<p align="center">
   A book request app for your home media stack, in the spirit of Overseerr / Jellyseerr.<br>
   Search for a book, request it, and it shows up on your Kindle.
 </p>
@@ -45,12 +49,25 @@ Each request shows where it is in that pipeline, live.
 
 ## Quick start (Docker Compose)
 
-```bash
-git clone https://github.com/Hladenz/readder.git
-cd readder
-cp .env.example .env      # then fill it in, see below
-docker compose up -d --build
+A prebuilt image for amd64 and arm64 is published to GitHub's container registry:
+
 ```
+ghcr.io/hladenz/readder:latest
+```
+
+```bash
+mkdir readder && cd readder
+curl -O https://raw.githubusercontent.com/Hladenz/readder/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/Hladenz/readder/main/.env.example
+# fill in .env (see Configuration below), then:
+docker compose up -d
+```
+
+To update: `docker compose pull && docker compose up -d`.
+
+Prefer to build it yourself? Clone the repo, swap `image:` for `build: .` in `docker-compose.yml`, and run `docker compose up -d --build`.
+
+Image tags: `latest` follows `main`; release tags like `v1.2.0` publish `1.2.0` and `1.2`; every build also gets a `sha-<commit>` tag.
 
 Open `http://<host>:5056` and sign in with a CWA account.
 
