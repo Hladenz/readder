@@ -1,7 +1,7 @@
 services:
   readder:
     build: .
-    # image: ghcr.io/<you>/readder:latest
+    # image: ghcr.io/hladenz/readder:latest
     container_name: readder
     ports:
       - "5056:5056"

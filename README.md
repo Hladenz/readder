@@ -46,7 +46,7 @@ Each request shows where it is in that pipeline, live.
 ## Quick start (Docker Compose)
 
 ```bash
-git clone https://github.com/<you>/readder.git
+git clone https://github.com/Hladenz/readder.git
 cd readder
 cp .env.example .env      # then fill it in, see below
 docker compose up -d --build
