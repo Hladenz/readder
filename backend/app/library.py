@@ -5,6 +5,8 @@ import re
 from rapidfuzz import fuzz
 
 import asyncio
+import logging
+import sqlite3
 
 from .clients import calibre_db
 from .clients.cwa import CWASession
@@ -12,6 +14,7 @@ from .config import get_settings
 from .models import User
 from .security import decrypt_json, encrypt_json
 
+log = logging.getLogger("readder.library")
 FORMAT_ORDER = ["epub", "azw3", "mobi", "kepub", "pdf"]
 
 
@@ -42,8 +45,11 @@ def save_session(user: User, sess: CWASession) -> None:
 async def find_in_library(user: User, title: str, author: str) -> dict | None:
     cfg = get_settings()
     if cfg.calibre_db_path:
-        results = await asyncio.to_thread(calibre_db.library_search, cfg.calibre_db_path, _clean(title))
-        return best_match(results, title, author)
+        try:
+            results = await asyncio.to_thread(calibre_db.library_search, cfg.calibre_db_path, _clean(title))
+            return best_match(results, title, author)
+        except sqlite3.Error as e:  # unreadable mount, locked file...: fall back to OPDS
+            log.warning("metadata.db unavailable (%s), using OPDS", e)
     async with user_session(user) as sess:
         auth = (cfg.cwa_username, cfg.cwa_password) if cfg.cwa_username else None
         results = []
