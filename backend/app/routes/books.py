@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlmodel import Session, select
 
-from ..clients.chaptarr import ChaptarrClient, ChaptarrError, normalize_author, normalize_book
+from ..clients.chaptarr import ChaptarrClient, ChaptarrError, RateLimited, normalize_author, normalize_book
 from ..db import get_session
 from ..models import Request, User
 from ..search import best_author, clean_authors, rank_books
@@ -45,15 +45,19 @@ def _annotate(books: list[dict], session: Session, user: User, library: list[dic
 
 
 @router.get("/books/search")
-async def search(q: str = Query(min_length=2), user: User = Depends(current_user), session: Session = Depends(get_session)):
+async def search(q: str = Query(min_length=3), user: User = Depends(current_user), session: Session = Depends(get_session)):
     """Merged, cleaned and ranked results from Chaptarr (see app/search.py)."""
     c = ChaptarrClient()
-    try:
-        mixed, lookup, (library, amap) = await asyncio.gather(
-            c.search(q), c.lookup(q), _library(c), return_exceptions=False
-        )
-    except ChaptarrError as e:
-        _fail(e)
+    mixed, lookup, lib = await asyncio.gather(c.search(q), c.lookup(q), _library(c), return_exceptions=True)
+    if isinstance(lib, Exception):
+        _fail(lib)
+    library, amap = lib
+    # Either source alone still gives a usable page; only fail if both did.
+    if isinstance(mixed, Exception) and isinstance(lookup, Exception):
+        raise HTTPException(429 if isinstance(mixed, RateLimited) else 502, str(mixed))
+    notice = str(mixed) if isinstance(mixed, Exception) else ""
+    mixed = [] if isinstance(mixed, Exception) else mixed
+    lookup = [] if isinstance(lookup, Exception) else lookup
     names = {i: a.get("authorName", "") for i, a in amap.items()}
     votes = {str(b.get("foreignBookId")): b for b in lookup}
 
@@ -85,7 +89,8 @@ async def search(q: str = Query(min_length=2), user: User = Depends(current_user
     in_results = Counter(b["author"] for b in books)
     authors.sort(key=lambda a: in_results[a["name"]], reverse=True)
     top = best_author(authors, q)
-    return {"books": _annotate(books, session, user, library), "authors": authors[:18], "top_author": top}
+    return {"books": _annotate(books, session, user, library), "authors": authors[:18], "top_author": top,
+            "notice": "Showing fewer results: " + notice if notice else ""}
 
 
 @router.get("/discover")
@@ -149,10 +154,13 @@ async def author(author_id: int, user: User = Depends(current_user), session: Se
 async def author_lookup(foreign_author_id: str, name: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
     """An author not in the library yet: their details plus every book Chaptarr's search lists for them."""
     c = ChaptarrClient()
-    try:
-        mixed, lookup, (library, _) = await asyncio.gather(c.search(name), c.lookup(name), _library(c))
-    except ChaptarrError as e:
-        _fail(e)
+    mixed, lookup, lib = await asyncio.gather(c.search(name), c.lookup(name), _library(c), return_exceptions=True)
+    if isinstance(lib, Exception):
+        _fail(lib)
+    library = lib[0]
+    if isinstance(mixed, Exception):
+        raise HTTPException(429 if isinstance(mixed, RateLimited) else 502, str(mixed))
+    lookup = [] if isinstance(lookup, Exception) else lookup
     a = next((i["author"] for i in mixed if i.get("author") and str(i["author"].get("foreignAuthorId")) == foreign_author_id), None)
     if not a:
         raise HTTPException(404, "Author not found in Chaptarr's metadata")

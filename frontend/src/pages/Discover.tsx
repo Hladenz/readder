@@ -9,7 +9,7 @@ import BookSheet from "../components/BookSheet";
 import { StatusPill } from "../components/StatusTrail";
 import { AuthorPhoto, AuthorRow, BookGrid, BookRow, RowSkeleton, Section } from "../components/Shelf";
 
-function useDebounced(v: string, ms = 350) {
+function useDebounced(v: string, ms = 650) {
   const [d, setD] = useState(v);
   useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]);
   return d;
@@ -102,15 +102,25 @@ function TopAuthor({ a, books, onOpen }: { a: Author; books: Book[]; onOpen: (b:
 }
 
 function SearchResults({ term, onOpen }: { term: string; onOpen: (b: Book) => void }) {
-  const q = useQuery({ queryKey: ["search", term], queryFn: () => api<SearchResult>(`/books/search?q=${encodeURIComponent(term)}`) });
+  const q = useQuery({
+    queryKey: ["search", term.toLowerCase()],
+    queryFn: () => api<SearchResult>(`/books/search?q=${encodeURIComponent(term)}`),
+    staleTime: 10 * 60_000, gcTime: 30 * 60_000, retry: false, // each search costs the metadata provider a call
+  });
   if (q.isLoading) return <div className="mt-10"><RowSkeleton /></div>;
-  if (q.error) return <p className="mt-10 text-rust">{(q.error as Error).message}</p>;
-  const { books = [], authors = [], top_author } = q.data ?? ({} as SearchResult);
+  if (q.error) return (
+    <div className="mt-10 rounded-2xl bg-ink/50 p-6 ring-1 ring-paper/10">
+      <p className="font-medium">{(q.error as Error).message}</p>
+      <button onClick={() => q.refetch()} className="mt-4 rounded-xl px-4 py-2 text-sm font-medium ring-1 ring-paper/20 hover:bg-paper/10">Try again</button>
+    </div>
+  );
+  const { books = [], authors = [], top_author, notice } = q.data ?? ({} as SearchResult);
   const others = authors.filter((a) => a.foreign_author_id !== top_author?.foreign_author_id);
   if (!books.length && !authors.length)
     return <p className="mt-10 text-dust">Nothing matches “{term}”. Check the spelling, or try just the title or the author's surname.</p>;
   return (
     <section className="mt-8">
+      {notice && <p className="mb-6 rounded-xl bg-brass/10 px-4 py-3 text-sm text-paper/90 ring-1 ring-brass/25">{notice}</p>}
       {top_author && <TopAuthor a={top_author} books={books} onOpen={onOpen} />}
       {books.length > 0 && (
         <Section title="Books" hint={`${books.length} matches, best first`}>
@@ -130,7 +140,7 @@ export default function Discover() {
   const term = useDebounced(q.trim());
   useEffect(() => { setParams(term ? { q: term } : {}, { replace: true }); }, [term, setParams]);
 
-  const disc = useQuery({ queryKey: ["discover"], queryFn: () => api<D>("/discover"), enabled: term.length < 2 });
+  const disc = useQuery({ queryKey: ["discover"], queryFn: () => api<D>("/discover"), enabled: term.length < 3 });
   const reqs = useQuery({ queryKey: ["requests", "mine"], queryFn: () => api<Req[]>("/requests"), refetchInterval: 20_000 });
   const active = (reqs.data ?? []).filter((r) => ["requested", "searching", "downloading"].includes(r.status));
   const hour = new Date().getHours();
@@ -163,7 +173,7 @@ export default function Discover() {
         </Link>
       )}
 
-      {term.length >= 2 ? <SearchResults term={term} onOpen={setOpen} /> : (
+      {term.length >= 3 ? <SearchResults term={term} onOpen={setOpen} /> : (
         <div className="mt-6">
           {disc.isLoading ? <div className="mt-10"><RowSkeleton /></div>
             : disc.error ? <p className="mt-10 rounded-xl bg-rust/10 p-4 text-rust ring-1 ring-rust/25">Couldn't reach Chaptarr: {(disc.error as Error).message}</p>

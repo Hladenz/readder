@@ -10,7 +10,7 @@ export type Author = {
   id: number | null; foreign_author_id: string; name: string; overview: string; image_url: string;
   book_count: number; available_count: number; monitored: boolean; follows_new: boolean; genres: string[]; rating: number | null;
 };
-export type SearchResult = { books: Book[]; authors: Author[]; top_author: Author | null };
+export type SearchResult = { books: Book[]; authors: Author[]; top_author: Author | null; notice?: string };
 export type Profile = User & { sender_email: string; cwa_url: string; stats: { requested: number; sent: number; member_since: string } };
 export const seriesLabel = (b: Pick<Book, "series" | "series_number">) =>
   b.series ? (b.series_number != null ? `${b.series} #${b.series_number}` : b.series) : "";

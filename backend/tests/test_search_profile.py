@@ -86,3 +86,19 @@ async def test_update_profile_reports_cwa_errors():
     async with CWASession() as s:
         with pytest.raises(CWAError, match="too short"):
             await update_profile(s, {"password": "x"})
+
+
+@respx.mock
+async def test_rate_limit_backs_off_and_caches():
+    from app.clients.chaptarr import RateLimited
+    ok = respx.get(url__regex=r".*/api/v1/book/lookup.*").respond(200, json=[{"foreignBookId": "1", "title": "A"}])
+    limited = respx.get(url__regex=r".*/api/v1/search.*").respond(
+        503, json={"message": "Hardcover Book search failed: HTTP 429 TooManyRequests"})
+    c = ChaptarrClient()
+    with pytest.raises(RateLimited):
+        await c.search("dune")
+    with pytest.raises(RateLimited):  # paused: Chaptarr is not called again
+        await c.search("dune")
+    assert limited.call_count == 1
+    await c.lookup("dune"); await c.lookup("Dune ")  # cached, case/space-insensitive
+    assert ok.call_count == 1

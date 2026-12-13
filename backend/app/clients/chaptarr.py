@@ -1,5 +1,6 @@
 """Client for Chaptarr's Readarr-compatible v1 API."""
 
+import asyncio
 import time
 from typing import Any
 from urllib.parse import quote
@@ -90,6 +91,57 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
 _cache: dict[str, tuple[float, Any]] = {}
 CACHE_TTL = 60
 
+# --- metadata searches (go out to Hardcover/Goodreads through Chaptarr) ---
+SEARCH_TTL = 600  # seconds a search result is reused
+BACKOFF = 60  # seconds to stop calling an endpoint after it is rate-limited
+_search_cache: dict[tuple[str, str], tuple[float, list]] = {}
+_inflight: dict[tuple[str, str], "asyncio.Future"] = {}
+_paused_until: dict[str, float] = {}
+
+
+class RateLimited(ChaptarrError):
+    pass
+
+
+def _is_rate_limit(e: Exception) -> bool:
+    msg = str(e).lower()
+    return "429" in msg or "toomanyrequests" in msg or "too many requests" in msg or "rate limit" in msg
+
+
+async def _metadata_call(kind: str, term: str, fetch) -> list:
+    key = (kind, " ".join(term.lower().split()))
+    now = time.monotonic()
+    hit = _search_cache.get(key)
+    if hit and now - hit[0] < SEARCH_TTL:
+        return hit[1]
+    if _paused_until.get(kind, 0) > now:
+        if hit:  # stale is better than nothing
+            return hit[1]
+        raise RateLimited(f"Book search is resting for {int(_paused_until[kind] - now)}s after hitting the metadata provider's rate limit")
+    if key in _inflight:  # same search already on its way
+        return await asyncio.shield(_inflight[key])
+    fut = asyncio.get_running_loop().create_future()
+    _inflight[key] = fut
+    try:
+        data = await fetch() or []
+        _search_cache[key] = (time.monotonic(), data)
+        if len(_search_cache) > 500:
+            for k, _ in sorted(_search_cache.items(), key=lambda kv: kv[1][0])[:100]:
+                _search_cache.pop(k, None)
+        fut.set_result(data)
+        return data
+    except ChaptarrError as e:
+        if _is_rate_limit(e):
+            _paused_until[kind] = time.monotonic() + BACKOFF
+            e = RateLimited("The book metadata provider is rate-limiting searches. Try again in about a minute.")
+        fut.set_exception(e)
+        fut.exception()  # mark retrieved
+        if hit:
+            return hit[1]
+        raise e
+    finally:
+        _inflight.pop(key, None)
+
 
 def clear_cache() -> None:
     _cache.clear()
@@ -114,9 +166,6 @@ class ChaptarrClient:
 
     async def status(self) -> dict:
         return await self._req("GET", "/system/status")
-
-    async def lookup(self, term: str) -> list[dict]:
-        return await self._req("GET", "/book/lookup", params={"term": term}) or []
 
     async def get_book(self, book_id: int) -> dict:
         return await self._req("GET", f"/book/{book_id}")
@@ -168,8 +217,15 @@ class ChaptarrClient:
         return await self._req("POST", "/command", json={"name": name, **body})
 
     async def search(self, term: str) -> list[dict]:
-        """Chaptarr's combined search: [{"book": {...}} | {"author": {...}}], richer than /book/lookup."""
-        return await self._req("GET", "/search", params={"term": term}) or []
+        """Chaptarr's combined search: [{"book": {...}} | {"author": {...}}], richer than /book/lookup.
+
+        Chaptarr forwards this to Hardcover, which rate-limits hard, so: cached, de-duplicated
+        while in flight, and paused for a while after a 429.
+        """
+        return await _metadata_call("search", term, lambda: self._req("GET", "/search", params={"term": term}))
+
+    async def lookup(self, term: str) -> list[dict]:
+        return await _metadata_call("lookup", term, lambda: self._req("GET", "/book/lookup", params={"term": term}))
 
     async def _defaults(self) -> tuple[str, int, int]:
         """Ebook root folder and profiles: env overrides, else the root folder Chaptarr marks as the ebook default."""
