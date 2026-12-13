@@ -36,6 +36,12 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
           <StatusPill status={r.status} />
         </div>
         {r.status !== "failed" && <div className="mt-5"><StatusTrail status={r.status} progress={r.progress} /></div>}
+        {r.status === "sent" && (
+          <p className="mt-4 text-sm text-dust">
+            Emailed to your Kindle{r.sent_at ? ` ${ago(r.sent_at)}` : ""}. Not there after 10 minutes?{" "}
+            <Link to="/profile" className="text-brass hover:text-brass-hi">Check that Amazon accepts the library's emails</Link>.
+          </p>
+        )}
         {r.error && <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {(r.status === "failed" || r.status === "searching") && (
@@ -78,7 +84,7 @@ export default function Requests() {
           <div className="mt-8 flex flex-wrap gap-3">
             {([["On the way", data.filter((r) => ["requested", "searching", "downloading"].includes(r.status)).length],
                ["Available", data.filter((r) => ["imported", "in_library"].includes(r.status)).length],
-               ["On Kindle", data.filter((r) => r.status === "sent").length],
+               ["Sent to Kindle", data.filter((r) => r.status === "sent").length],
                ["Need attention", data.filter((r) => r.status === "failed" || r.error).length]] as const).map(([k, n]) => (
               <div key={k} className="min-w-36 flex-1 rounded-2xl bg-shelf/80 px-5 py-4 ring-1 ring-paper/5 sm:flex-none">
                 <p className="font-serif text-3xl font-semibold">{n}</p><p className="text-sm text-dust">{k}</p>

@@ -71,6 +71,16 @@ function KindleSetup({ p }: { p: P }) {
       {save.error && <p className="-mt-3 mb-4 text-sm text-rust">{(save.error as Error).message}</p>}
       {save.isSuccess && !save.isPending && <p className="-mt-3 mb-4 text-sm text-brass">Saved to your CWA profile.</p>}
 
+      <details className="mb-5 rounded-2xl bg-ink/40 p-4 text-sm ring-1 ring-paper/5">
+        <summary className="cursor-pointer font-medium">A book was sent but isn't on my Kindle</summary>
+        <ul className="mt-3 list-disc space-y-2 pl-5 text-dust">
+          <li>Check step 2: Amazon silently drops email from senders that aren't on your approved list.</li>
+          <li>Look for an email from Amazon asking you to verify a document. Amazon holds some documents until you click it.</li>
+          <li>On Amazon's <a className="text-paper underline decoration-brass/50 underline-offset-4" href="https://www.amazon.com/hz/mycd/digital-console/contentlist/pdocs/dateDsc" target="_blank" rel="noreferrer">Docs list</a>, see if the book arrived. If it's there, connect your Kindle to Wi-Fi and sync.</li>
+          <li>Still nothing? Ask your admin to check the email task in CWA. Amazon replies to the sending address when it can't convert a file.</li>
+        </ul>
+      </details>
+
       <label className="flex cursor-pointer items-center justify-between gap-4 rounded-2xl bg-ink/50 p-4 ring-1 ring-paper/5">
         <span>
           <span className="flex items-center gap-2 font-medium"><Send size={16} className="text-brass" /> Send new books automatically</span>

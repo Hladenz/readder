@@ -5,14 +5,14 @@ const STEPS = [
   { key: "searching", label: "Searching" },
   { key: "downloading", label: "Downloading" },
   { key: "available", label: "Available" },
-  { key: "sent", label: "On Kindle" },
+  { key: "sent", label: "Sent to Kindle" },
 ] as const;
 
 const rank: Record<Status, number> = { requested: 0, searching: 1, downloading: 2, imported: 3, in_library: 3, sent: 4, failed: -1 };
 
 export const statusLabel: Record<Status, string> = {
   requested: "Requested", searching: "Searching", downloading: "Downloading", imported: "Available",
-  in_library: "Available", sent: "On your Kindle", failed: "Failed",
+  in_library: "Available", sent: "Sent to Kindle", failed: "Failed",
 };
 
 export function StatusPill({ status, small }: { status: Status; small?: boolean }) {
