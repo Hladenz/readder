@@ -1,6 +1,8 @@
 """Client for Chaptarr's Readarr-compatible v1 API."""
 
+import time
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -11,12 +13,22 @@ class ChaptarrError(Exception):
     pass
 
 
+def _img(img: dict) -> str:
+    """Prefer the remote URL; local Chaptarr paths go through Readder's image proxy (needs the API key)."""
+    if img.get("remoteUrl"):
+        return img["remoteUrl"]
+    url = img.get("url") or ""
+    if url.startswith("/"):
+        return "/api/image?u=" + quote(url, safe="")
+    return url
+
+
 def _cover(book: dict) -> str:
     if book.get("remoteCover"):
         return book["remoteCover"]
     for img in book.get("images") or []:
         if img.get("coverType") == "cover":
-            return img.get("remoteUrl") or img.get("url") or ""
+            return _img(img)
     for ed in book.get("editions") or []:
         for img in ed.get("images") or []:
             if img.get("remoteUrl"):
@@ -24,7 +36,25 @@ def _cover(book: dict) -> str:
     return ""
 
 
-def normalize_book(book: dict) -> dict:
+def normalize_author(a: dict) -> dict:
+    stats = a.get("statistics") or {}
+    image = next((_img(i) for i in a.get("images") or [] if i.get("coverType") in ("poster", "headshot")), "")
+    return {
+        "id": a.get("id") or None,
+        "foreign_author_id": str(a.get("foreignAuthorId") or ""),
+        "name": a.get("authorName") or "",
+        "overview": a.get("overview") or "",
+        "image_url": image or a.get("remotePoster") or "",
+        "book_count": stats.get("bookCount") or stats.get("totalBookCount") or 0,
+        "available_count": stats.get("bookFileCount") or 0,
+        "monitored": bool(a.get("monitored")),
+        "follows_new": (a.get("monitorNewItems") or "none") != "none",
+        "genres": a.get("genres") or [],
+        "rating": (a.get("ratings") or {}).get("value"),
+    }
+
+
+def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> dict:
     """Flatten a Chaptarr book resource into what the UI needs."""
     author = book.get("author") or {}
     release = book.get("releaseDate") or ""
@@ -33,7 +63,11 @@ def normalize_book(book: dict) -> dict:
         "foreign_book_id": str(book.get("foreignBookId") or ""),
         "chaptarr_id": book.get("id") or None,
         "title": book.get("title") or "",
-        "author": author.get("authorName") or book.get("authorTitle") or "",
+        "author": author.get("authorName") or (author_names or {}).get(book.get("authorId"), "") or book.get("authorTitle") or "",
+        "author_id": book.get("authorId") or author.get("id") or None,
+        "foreign_author_id": str(author.get("foreignAuthorId") or ""),
+        "votes": (book.get("ratings") or {}).get("votes") or 0,
+        "added": book.get("added") or "",
         "overview": book.get("overview") or "",
         "cover_url": _cover(book),
         "year": int(release[:4]) if release[:4].isdigit() else None,
@@ -42,6 +76,14 @@ def normalize_book(book: dict) -> dict:
         "genres": book.get("genres") or [],
         "has_file": bool(stats.get("bookFileCount")),
     }
+
+
+_cache: dict[str, tuple[float, Any]] = {}
+CACHE_TTL = 60
+
+
+def clear_cache() -> None:
+    _cache.clear()
 
 
 class ChaptarrClient:
@@ -70,8 +112,35 @@ class ChaptarrClient:
     async def get_book(self, book_id: int) -> dict:
         return await self._req("GET", f"/book/{book_id}")
 
+    async def _cached(self, key: str, path: str, **kw) -> Any:
+        hit = _cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_TTL:
+            return hit[1]
+        data = await self._req("GET", path, **kw)
+        _cache[key] = (time.monotonic(), data)
+        return data
+
     async def books(self) -> list[dict]:
-        return await self._req("GET", "/book") or []
+        """Every book Chaptarr knows (whole bibliographies of library authors). Cached briefly."""
+        return await self._cached("books", "/book") or []
+
+    async def authors(self) -> list[dict]:
+        return await self._cached("authors", "/author") or []
+
+    async def author(self, author_id: int) -> dict:
+        return await self._req("GET", f"/author/{author_id}")
+
+    async def author_lookup(self, term: str) -> list[dict]:
+        return await self._req("GET", "/author/lookup", params={"term": term}) or []
+
+    async def update_author(self, author: dict) -> dict:
+        clear_cache()
+        return await self._req("PUT", f"/author/{author['id']}", json=author)
+
+    async def image(self, path: str) -> httpx.Response:
+        root = self.base[: -len("/api/v1")]
+        async with httpx.AsyncClient(headers=self.headers, timeout=30, transport=self.transport) as c:
+            return await c.get(root + path)
 
     async def queue(self) -> list[dict]:
         data = await self._req("GET", "/queue", params={"pageSize": 500, "includeBook": "true"})
@@ -104,6 +173,7 @@ class ChaptarrClient:
     async def request_book(self, foreign_book_id: str, term: str) -> dict:
         """Add (or monitor + search) a book. Returns the Chaptarr book resource.
 
+
         `term` is the search text the user saw the book under (title + author); we re-run
         the lookup so we post Chaptarr's own full resource back to it.
         """
@@ -116,6 +186,11 @@ class ChaptarrClient:
         if book is None:
             raise ChaptarrError("Book not found in Chaptarr metadata")
 
+        clear_cache()
+        if not book.get("id"):  # lookup may not flag books Chaptarr already tracks
+            known = next((b for b in await self.books() if str(b.get("foreignBookId")) == foreign_book_id), None)
+            if known:
+                book = known
         if book.get("id"):  # already known to Chaptarr: monitor and search
             await self._req("PUT", "/book/monitor", json={"bookIds": [book["id"]], "monitored": True})
             await self.command("BookSearch", bookIds=[book["id"]])

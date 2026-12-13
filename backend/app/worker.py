@@ -82,7 +82,7 @@ async def tick() -> None:
                         _touch(req, Status.downloading)
                     elif req.status == Status.requested:
                         _touch(req, Status.searching)
-                if req.status in (Status.imported, Status.in_library):
+                if req.status in (Status.imported, Status.in_library) and req.send_to_kindle:
                     user = session.get(User, req.user_id)
                     await deliver(session, req, user)
                     session.add(user)

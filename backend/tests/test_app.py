@@ -38,6 +38,14 @@ def test_full_flow():
     respx.get("http://chaptarr/api/v1/rootfolder").respond(200, json=[{"path": "/books"}])
     respx.get("http://chaptarr/api/v1/qualityprofile").respond(200, json=[{"id": 1, "name": "eBook"}])
     respx.get("http://chaptarr/api/v1/metadataprofile").respond(200, json=[{"id": 2, "name": "Std"}])
+    respx.get(url__regex=r"http://chaptarr/api/v1/author/lookup.*").respond(200, json=[
+        {"foreignAuthorId": "58", "authorName": "Frank Herbert", "images": [{"coverType": "poster", "url": "/MediaCover/1/poster.jpg"}]}])
+    library = respx.get("http://chaptarr/api/v1/book").respond(200, json=[
+        {"id": 3, "foreignBookId": "999", "title": "Children of Dune", "authorId": 1, "statistics": {"bookFileCount": 0},
+         "remoteCover": "http://img/c.jpg", "ratings": {"votes": 50, "value": 4}},
+        {"id": 4, "foreignBookId": "998", "title": "Dune Messiah", "authorId": 1, "statistics": {"bookFileCount": 1}, "added": "2026-01-01"}])
+    respx.get("http://chaptarr/api/v1/author").respond(200, json=[
+        {"id": 1, "foreignAuthorId": "58", "authorName": "Frank Herbert", "statistics": {"bookCount": 2, "bookFileCount": 1}}])
     add = respx.post("http://chaptarr/api/v1/book").respond(201, json={**LOOKUP[0], "id": 7})
 
     with TestClient(app) as c:
@@ -46,7 +54,10 @@ def test_full_flow():
         assert r.json()["is_admin"] and r.json()["kindle_email"] == "me@kindle.com"
         assert b"csrf_token=tok" in login.calls[0].request.content
 
-        res = c.get("/api/books/search", params={"q": "dune"}).json()
+        out = c.get("/api/books/search", params={"q": "dune"}).json()
+        assert out["authors"][0]["name"] == "Frank Herbert" and out["authors"][0]["id"] == 1
+        assert out["authors"][0]["image_url"].startswith("/api/image?u=%2FMediaCover")
+        res = out["books"]
         assert res[0]["title"] == "Dune" and res[0]["year"] == 1965 and res[0]["request"] is None
 
         r = c.post("/api/requests", json={"foreign_book_id": "234225", "title": "Dune", "author": "Frank Herbert"})
@@ -56,7 +67,12 @@ def test_full_flow():
         body = json.loads(sent.content)
         assert body["author"]["rootFolderPath"] == "/books" and body["addOptions"]["searchForNewBook"]
         assert c.post("/api/requests", json={"foreign_book_id": "234225", "title": "Dune"}).status_code == 409
-        assert c.get("/api/books/search", params={"q": "dune"}).json()[0]["request"]["status"] == "requested"
+        assert c.get("/api/books/search", params={"q": "dune"}).json()["books"][0]["request"]["status"] == "requested"
+
+        d = c.get("/api/discover").json()
+        assert [b["title"] for b in d["recommended"]] == ["Children of Dune"]
+        assert [b["title"] for b in d["recent"]] == ["Dune Messiah"] and d["recent"][0]["has_file"]
+        assert d["authors"][0]["available_count"] == 1 and d["featured"]["title"] == "Children of Dune"
         req_id = r.json()["id"]
 
     # worker: downloading -> imported -> in CWA -> sent

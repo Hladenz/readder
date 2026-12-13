@@ -35,7 +35,7 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
           </div>
           <StatusPill status={r.status} />
         </div>
-        {r.status !== "failed" && <div className="mt-5 max-w-xl"><StatusTrail status={r.status} progress={r.progress} /></div>}
+        {r.status !== "failed" && <div className="mt-5"><StatusTrail status={r.status} progress={r.progress} /></div>}
         {r.error && <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {(r.status === "failed" || r.status === "searching") && (
@@ -58,7 +58,7 @@ export default function Requests() {
   const tab = (s: typeof scope) => `rounded-lg px-4 py-1.5 text-sm font-medium ${scope === s ? "bg-brass text-ink" : "text-dust hover:text-paper"}`;
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-serif text-4xl font-semibold tracking-tight">Requests</h1>
@@ -74,7 +74,19 @@ export default function Requests() {
       {isLoading ? (
         <div className="mt-8 space-y-4">{[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-2xl bg-shelf/70" />)}</div>
       ) : data?.length ? (
-        <ul className="mt-8 space-y-4">{data.map((r) => <RequestRow key={r.id} r={r} showUser={scope === "all"} />)}</ul>
+        <>
+          <div className="mt-8 flex flex-wrap gap-3">
+            {([["On the way", data.filter((r) => ["requested", "searching", "downloading"].includes(r.status)).length],
+               ["Available", data.filter((r) => ["imported", "in_library"].includes(r.status)).length],
+               ["On Kindle", data.filter((r) => r.status === "sent").length],
+               ["Need attention", data.filter((r) => r.status === "failed" || r.error).length]] as const).map(([k, n]) => (
+              <div key={k} className="min-w-36 flex-1 rounded-2xl bg-shelf/80 px-5 py-4 ring-1 ring-paper/5 sm:flex-none">
+                <p className="font-serif text-3xl font-semibold">{n}</p><p className="text-sm text-dust">{k}</p>
+              </div>
+            ))}
+          </div>
+          <ul className="mt-6 grid gap-4 xl:grid-cols-2">{data.map((r) => <RequestRow key={r.id} r={r} showUser={scope === "all"} />)}</ul>
+        </>
       ) : (
         <div className="mt-10 rounded-2xl border border-dashed border-paper/15 p-10 text-center">
           <p className="font-serif text-2xl">Nothing requested yet</p>

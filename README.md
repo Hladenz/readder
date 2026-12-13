@@ -14,20 +14,28 @@
 > [!NOTE]
 > **This project was vibe coded.** It was built with an AI coding assistant (Claude Code), with a human steering, testing against a real stack and reviewing the result. It works, but read the code before trusting it with anything important, and expect rough edges. Bug reports and PRs are very welcome.
 
-Readder sits in front of **Chaptarr** (the Readarr-compatible book manager) and **[Calibre-Web-Automated](https://github.com/crocodilestick/Calibre-Web-Automated)**. Readers sign in with the CWA account they already have, search for a book, and press **Request book**. Readder then:
+Readder sits in front of **Chaptarr** (the Readarr-compatible book manager) and **[Calibre-Web-Automated](https://github.com/crocodilestick/Calibre-Web-Automated)**. Each has one job:
+
+- **Chaptarr is the source of truth.** Search, book details, authors, recommendations and whether a book is available all come from Chaptarr.
+- **CWA handles accounts and delivery.** Readers sign in with the CWA account they already have, and finished books go to their Kindle through CWA's *Send to eReader*.
+
+Press **Request book** and Readder:
 
 1. adds the book to Chaptarr and starts a search,
 2. follows the download through Chaptarr's queue,
-3. finds the imported book in your CWA library, and
-4. sends it to the reader's Kindle through CWA's own *Send to eReader*.
+3. marks it available when Chaptarr has the file, and
+4. sends it to the reader's Kindle through CWA.
 
 Each request shows where it is in that pipeline, live.
 
 ## Features
 
 - **Sign in with CWA.** No separate user database to manage. CWA admins are Readder admins.
-- **Search and request** through Chaptarr's metadata, with covers, ratings, genres and descriptions.
-- **Request tracking** from Requested to Searching, Downloading (with progress), In library and On Kindle.
+- **Discover page** with a featured pick, recommendations (unread books by authors you and the library already read), authors, and recently added books.
+- **Search books and authors** through Chaptarr's metadata, with covers, ratings, genres and descriptions.
+- **Author pages** with the full bibliography, *Request all missing*, and (for admins) *Follow new releases* so Chaptarr grabs new books automatically.
+- **Request tracking** from Requested to Searching, Downloading (with progress), Available and On Kindle.
+- **Send books already in the library** to your Kindle in one tap.
 - **Automatic Kindle delivery** to the eReader email each user set in their CWA profile. Users can turn it off per request.
 - **Admin view** with connection health for Chaptarr and CWA, everyone's requests, and the reader list.
 - **Installable PWA** for phones and desktops, with offline app shell and cached covers.
@@ -58,9 +66,9 @@ All settings are environment variables (see [`.env.example`](.env.example)).
 | `CWA_URL` | yes | `http://calibre-web-automated:8083` | Base URL of Calibre-Web-Automated. |
 | `CHAPTARR_ROOT_FOLDER` | no | first root folder | Root folder for newly added authors. |
 | `CHAPTARR_QUALITY_PROFILE_ID` | no | first profile | Quality profile for new authors. IDs are listed on Readder's Settings page. |
-| `CHAPTARR_METADATA_PROFILE_ID` | no | first profile | Metadata profile for new authors. |
+| `CHAPTARR_METADATA_PROFILE_ID` | no | first profile | Metadata profile for new authors. Set this if Chaptarr also manages audiobooks, or the first profile may be an audiobook one. |
 | `CWA_USERNAME` / `CWA_PASSWORD` | no | — | Optional account used only to search the library over OPDS. Without it, Readder uses each reader's own session. |
-| `CALIBRE_DB_PATH` | no | — | Path to the Calibre library's `metadata.db` (mounted read-only). Used instead of OPDS to find imported books. Recommended. |
+| `CALIBRE_DB_PATH` | no | — | Path to the Calibre library's `metadata.db` (mounted read-only). Used at send time to find CWA's id for the book, instead of OPDS. Recommended. |
 | `CWA_APP_DB_PATH` | no | — | Path to CWA's `app.db` (mounted read-only). Used to read each reader's Kindle email and admin role. |
 | `KINDLE_FORMAT` | no | `epub` | Preferred format to send. Falls back to azw3, mobi, kepub, then pdf. |
 | `KINDLE_CONVERT` | no | `0` | CWA's convert flag for Send to eReader (`0` sends the file as-is). |
@@ -74,7 +82,7 @@ Data (SQLite) lives in `/config`. Mount it as a volume.
 
 Readder can read CWA's SQLite databases directly instead of scraping pages. It is faster and more reliable:
 
-- **`metadata.db`** (your Calibre library) to find a book once it has been imported, including ISBN matching.
+- **`metadata.db`** (your Calibre library) to find CWA's id for a book when it's time to send it to a Kindle. Availability itself always comes from Chaptarr.
 - **`app.db`** (CWA's config) to read each reader's Kindle email and admin role.
 
 Mount them **read-only** and point Readder at them:
@@ -112,7 +120,7 @@ Browser (PWA) ──► Readder (FastAPI) ──► Chaptarr API   search, add b
                         └────────────► SQLite         readers and requests
 ```
 
-A background worker polls every `POLL_INTERVAL` seconds and moves each request along: Chaptarr's queue gives download progress, the book's file count marks the import, a fuzzy title and author match finds it in CWA (via `metadata.db`, or OPDS if not mounted), and CWA's Send to eReader delivers it using the reader's own session.
+A background worker polls every `POLL_INTERVAL` seconds and moves each request along: Chaptarr's queue gives download progress and Chaptarr's file count marks the book available. For Kindle delivery, a fuzzy title and author match finds the same book in CWA (via `metadata.db`, or OPDS if not mounted), and CWA's Send to eReader delivers it using the reader's own session.
 
 CWA has no JSON login API, so Readder signs in through CWA's normal login form (with its CSRF token) and keeps the resulting session cookie, encrypted, to send books later. If that session expires, the request says so, and the reader just signs in to Readder again.
 
@@ -145,8 +153,8 @@ backend/app/
   routes/               auth, books, requests, admin endpoints
   worker.py             background request pipeline
 frontend/src/
-  pages/                Login, Discover, Requests, Settings
-  components/           Cover, BookSheet, StatusTrail
+  pages/                Login, Discover, Author, Requests, Settings
+  components/           Shelf, Cover, BookSheet, StatusTrail
 ```
 
 ## Compatibility notes

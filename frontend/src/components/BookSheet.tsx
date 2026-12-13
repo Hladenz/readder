@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Check, Loader2, Send, Star, X } from "lucide-react";
-import { api, type Book, type Req } from "../api";
+import { Link } from "react-router-dom";
+import { api, authorPath, requestBody, type Book, type Req } from "../api";
 import { useMe } from "../auth";
 import Cover from "./Cover";
 import { StatusPill } from "./StatusTrail";
@@ -20,10 +21,11 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
   }, [onClose]);
 
   const req = useMutation({
-    mutationFn: () => api<Req>("/requests", { method: "POST", json: {
-      foreign_book_id: book.foreign_book_id, title: book.title, author: book.author,
-      cover_url: book.cover_url, overview: book.overview, year: book.year, send_to_kindle: toKindle } }),
-    onSuccess: (r) => { setDone(r); qc.invalidateQueries({ queryKey: ["requests"] }); qc.invalidateQueries({ queryKey: ["search"] }); qc.invalidateQueries({ queryKey: ["shelf"] }); },
+    mutationFn: () => api<Req>("/requests", { method: "POST", json: requestBody(book, toKindle) }),
+    onSuccess: (r) => {
+      setDone(r);
+      for (const k of ["requests", "search", "discover", "author"]) qc.invalidateQueries({ queryKey: [k] });
+    },
   });
 
   const existing = done ? { status: done.status } : book.request;
@@ -45,7 +47,9 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
           <Cover src={book.cover_url} title={book.title} author={book.author} className="mx-auto w-40 sm:w-full" />
           <div className="min-w-0">
             <h2 className="font-serif text-3xl leading-[1.1] font-semibold text-balance sm:text-4xl">{book.title}</h2>
-            <p className="mt-2 text-lg text-dust">{book.author}</p>
+            <p className="mt-2 text-lg text-dust">by{" "}
+              <Link to={authorPath(book)} onClick={onClose} className="text-paper underline decoration-brass/50 underline-offset-4 hover:decoration-brass">{book.author}</Link>
+            </p>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-dust">
               {book.year && <span>{book.year}</span>}
               {book.pages ? <span>{book.pages} pages</span> : null}
@@ -61,11 +65,21 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
               {existing ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <Check className="text-brass" size={20} />
-                  <span className="font-medium">{done ? "Requested. We'll let it find its way to you." : "Already requested"}</span>
+                  <span className="font-medium">{done ? (book.has_file ? "On its way to your Kindle." : "Requested. You can follow it on the Requests page.")
+                    : book.request?.mine ? "You requested this" : "Someone already requested this"}</span>
                   <StatusPill status={existing.status} />
                 </div>
               ) : book.has_file ? (
-                <div className="flex items-center gap-3"><BookOpen className="text-brass" size={20} /> <span>Already in the library</span></div>
+                <>
+                  <p className="mb-3 flex items-center gap-2 text-sm text-dust"><BookOpen className="text-brass" size={16} /> Available in the library</p>
+                  <button disabled={req.isPending || !me?.kindle_email} onClick={() => req.mutate()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-brass px-5 py-3.5 font-semibold text-ink hover:bg-brass-hi disabled:opacity-60">
+                    {req.isPending ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
+                    Send to my Kindle
+                  </button>
+                  {!me?.kindle_email && <p className="mt-3 text-sm text-dust">Add a Kindle email in your CWA profile to send books.</p>}
+                  {req.error && <p className="mt-3 text-sm text-rust">{req.error.message}</p>}
+                </>
               ) : (
                 <>
                   <button disabled={req.isPending} onClick={() => req.mutate()}

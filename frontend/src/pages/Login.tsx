@@ -20,10 +20,15 @@ export default function Login() {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
       <div className="relative hidden overflow-hidden lg:block" aria-hidden>
-        <div className="absolute inset-0 grid grid-cols-6 content-end gap-3 p-12 pb-24">
-          {Array.from({ length: 18 }).map((_, i) => (
-            <div key={i} className="ledge" style={{ paddingBottom: i % 6 === 5 ? 22 : 22 }}>
-              <div className="book aspect-[2/3]" style={{ background: ["#2c5241", "#4a3a5c", "#5c3a32", "#2f4a5c", "#6e5427", "#1d3a2d"][(i * 7) % 6], transform: `translateY(${(i * 13) % 9}px)` }} />
+        <div className="absolute inset-x-12 bottom-16 flex flex-col gap-14">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="tile-row">
+              {Array.from({ length: 7 }).map((_, i) => (
+                <div key={i} className="tile">
+                  <span className="ledge-seg" />
+                  <div className="book aspect-[2/3]" style={{ background: ["#2c5241", "#4a3a5c", "#5c3a32", "#2f4a5c", "#6e5427", "#1d3a2d"][(i * 7 + row * 3) % 6] }} />
+                </div>
+              ))}
             </div>
           ))}
         </div>

@@ -30,10 +30,6 @@ body { min-height: 100dvh; background:
   background: linear-gradient(90deg, #0006 0, #0000 4%, #fff2 5.5%, #0000 8%, #0000 92%, #0002 100%); }
 .book img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-/* The brass ledge a row of books stands on */
-.ledge { position: relative; padding-bottom: 22px; }
-.ledge::after { content: ""; position: absolute; left: -12px; right: -12px; bottom: 0; height: 12px; border-radius: 3px;
-  background: linear-gradient(#e3c27f, #a9823f 55%, #6e5427); box-shadow: 0 12px 22px -8px #000c; }
 
 .scroll-row { scrollbar-width: none; scroll-snap-type: x proximity; }
 .scroll-row::-webkit-scrollbar { display: none; }
@@ -41,3 +37,16 @@ body { min-height: 100dvh; background:
 @keyframes rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
 .sheet-in { animation: rise .28s cubic-bezier(.2,.8,.2,1); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Shelves: every tile has the same cover size, and its ledge segment sits at the same
+   height and reaches half a gap either side, so a row reads as one straight shelf. */
+.tile { --w: 132px; --gap: 20px; width: var(--w); flex: none; position: relative; }
+@media (min-width: 640px) { .tile { --w: 152px; --gap: 24px; } }
+.tile .ledge-seg { position: absolute; top: calc(var(--w) * 1.5 - 4px); left: calc(var(--gap) / -2); right: calc(var(--gap) / -2);
+  height: 12px; background: linear-gradient(#e3c27f, #a9823f 55%, #6e5427); box-shadow: 0 12px 20px -8px #000c; z-index: 0; }
+.tile .book { z-index: 1; }
+.tile-row { display: flex; gap: var(--row-gap, 20px); }
+@media (min-width: 640px) { .tile-row { --row-gap: 24px; } }
+.tile.tile-lg { --w: 160px; }
+@media (min-width: 640px) { .tile.tile-lg { --w: 200px; } }
+@media (min-width: 1024px) { .tile.tile-lg { --w: 230px; } }

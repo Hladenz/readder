@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Search, X } from "lucide-react";
-import { api, type Book, type Req } from "../api";
+import { BookOpen, Loader2, Search, Star, X } from "lucide-react";
+import { api, authorPath, type Author, type Book, type Discover as D, type Req } from "../api";
 import { useMe } from "../auth";
 import Cover from "../components/Cover";
 import BookSheet from "../components/BookSheet";
 import { StatusPill } from "../components/StatusTrail";
+import { AuthorChip, AuthorRow, BookGrid, BookRow, RowSkeleton, Section } from "../components/Shelf";
 
 function useDebounced(v: string, ms = 350) {
   const [d, setD] = useState(v);
@@ -13,105 +15,143 @@ function useDebounced(v: string, ms = 350) {
   return d;
 }
 
-/** Books standing on a brass ledge. The ledges of neighbours join into one shelf. */
-function Shelf({ books, onOpen }: { books: Book[]; onOpen: (b: Book) => void }) {
+function Featured({ b, onOpen }: { b: Book; onOpen: (b: Book) => void }) {
+  const blurb = b.overview.replace(/<[^>]+>/g, " ").trim();
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-x-5 gap-y-9 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
-      {books.map((b) => (
-        <button key={b.foreign_book_id} onClick={() => onOpen(b)} className="group text-left">
-          <div className="ledge px-1.5">
-            <div className="transition-transform duration-200 group-hover:-translate-y-1.5 group-focus-visible:-translate-y-1.5">
-              <Cover src={b.cover_url} title={b.title} author={b.author} />
-            </div>
-            {b.request && <div className="absolute top-2 left-3"><StatusPill status={b.request.status} /></div>}
-          </div>
-          <p className="mt-3 line-clamp-2 font-serif text-[15px] leading-snug font-medium">{b.title}</p>
-          <p className="mt-0.5 truncate text-[13px] text-dust">{b.author}{b.year ? `, ${b.year}` : ""}</p>
+    <section className="relative -mx-5 overflow-hidden sm:-mx-8 lg:-mx-12">
+      <div className="absolute inset-0" aria-hidden>
+        {b.cover_url && <img src={b.cover_url} alt="" className="size-full scale-110 object-cover opacity-35 blur-3xl" />}
+        <div className="absolute inset-0 bg-gradient-to-r from-ink via-ink/70 to-ink/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-ink via-transparent to-transparent" />
+      </div>
+      <div className="relative flex flex-col gap-7 px-5 py-10 sm:flex-row sm:items-end sm:gap-10 sm:px-8 lg:px-12 lg:py-14">
+        <button onClick={() => onOpen(b)} className="tile tile-lg mx-auto shrink-0 sm:mx-0" aria-label={`Open ${b.title}`}>
+          <span className="ledge-seg" aria-hidden />
+          <Cover src={b.cover_url} title={b.title} author={b.author} />
         </button>
-      ))}
-    </div>
+        <div className="max-w-2xl pb-4">
+          <p className="text-sm font-medium text-brass">Recommended for you</p>
+          <h2 className="mt-2 font-serif text-4xl leading-[1.05] font-semibold text-balance sm:text-5xl lg:text-6xl">{b.title}</h2>
+          <p className="mt-3 text-lg text-dust">
+            by <Link to={authorPath(b)} className="text-paper underline decoration-brass/50 underline-offset-4 hover:decoration-brass">{b.author}</Link>
+            {b.year ? `, ${b.year}` : ""}
+            {b.rating ? <span className="ml-3 inline-flex items-center gap-1 text-base"><Star size={15} className="fill-brass text-brass" />{b.rating.toFixed(1)}</span> : null}
+          </p>
+          {blurb && <p className="mt-4 line-clamp-3 max-w-xl font-serif text-[16px] leading-relaxed text-paper/80">{blurb}</p>}
+          <div className="mt-6 flex flex-wrap gap-3">
+            {b.request ? <StatusPill status={b.request.status} /> : (
+              <button onClick={() => onOpen(b)} className="inline-flex items-center gap-2 rounded-xl bg-brass px-5 py-3 font-semibold text-ink hover:bg-brass-hi">
+                <BookOpen size={18} /> Request book
+              </button>
+            )}
+            <Link to={authorPath(b)} className="rounded-xl px-5 py-3 font-medium text-paper ring-1 ring-paper/20 hover:bg-paper/10">More by {b.author.split(" ").slice(-1)[0]}</Link>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
 function OnTheWay({ reqs }: { reqs: Req[] }) {
   return (
-    <div className="scroll-row -mx-5 flex gap-4 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8 lg:mx-0 lg:px-0">
+    <div className="scroll-row -mx-5 flex gap-4 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8 lg:-mx-12 lg:px-12">
       {reqs.map((r) => (
-        <a key={r.id} href="/requests" className="flex w-72 shrink-0 snap-start items-center gap-4 rounded-2xl bg-moss/50 p-3 ring-1 ring-paper/5 hover:bg-moss">
-          <Cover src={r.cover_url} title={r.title} author={r.author} className="w-12 shrink-0" />
-          <div className="min-w-0">
+        <Link key={r.id} to="/requests" className="flex w-80 shrink-0 snap-start items-center gap-4 rounded-2xl bg-moss/50 p-3 ring-1 ring-paper/5 hover:bg-moss">
+          <Cover src={r.cover_url} title={r.title} author={r.author} className="w-14 shrink-0" />
+          <div className="min-w-0 flex-1">
             <p className="truncate font-serif font-medium">{r.title}</p>
             <p className="mb-2 truncate text-xs text-dust">{r.author}</p>
-            <StatusPill status={r.status} />
+            <div className="flex items-center gap-3">
+              <StatusPill status={r.status} small />
+              {r.status === "downloading" && (
+                <span className="h-1 flex-1 overflow-hidden rounded-full bg-paper/10"><span className="block h-full bg-brass" style={{ width: `${r.progress * 100}%` }} /></span>
+              )}
+            </div>
           </div>
-        </a>
+        </Link>
       ))}
     </div>
   );
 }
 
-export default function Discover() {
-  const me = useMe();
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState<Book | null>(null);
-  const term = useDebounced(q.trim());
-
-  const search = useQuery({ queryKey: ["search", term], queryFn: () => api<Book[]>(`/books/search?q=${encodeURIComponent(term)}`), enabled: term.length >= 2 });
-  const shelf = useQuery({ queryKey: ["shelf"], queryFn: () => api<Book[]>("/books/library"), enabled: !term });
-  const reqs = useQuery({ queryKey: ["requests", "mine"], queryFn: () => api<Req[]>("/requests"), refetchInterval: 20_000 });
-  const active = (reqs.data ?? []).filter((r) => !["sent", "failed"].includes(r.status));
-  const hour = new Date().getHours();
-  const greeting = hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-
+function SearchResults({ term, onOpen }: { term: string; onOpen: (b: Book) => void }) {
+  const [tab, setTab] = useState<"books" | "authors">("books");
+  const q = useQuery({ queryKey: ["search", term], queryFn: () => api<{ books: Book[]; authors: Author[] }>(`/books/search?q=${encodeURIComponent(term)}`) });
+  if (q.isLoading) return <div className="mt-10"><RowSkeleton /></div>;
+  if (q.error) return <p className="mt-10 text-rust">{(q.error as Error).message}</p>;
+  const { books = [], authors = [] } = q.data ?? {};
+  const t = (k: typeof tab) => `rounded-lg px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-brass text-ink" : "text-dust hover:text-paper"}`;
   return (
-    <div className="mx-auto max-w-7xl">
-      <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">{greeting}, {me?.username}.</h1>
-      <p className="mt-2 text-dust">What do you want to read next?</p>
-
-      <div className="relative mt-7 max-w-2xl">
-        <Search className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-dust" size={20} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by title, author or ISBN"
-          className="w-full rounded-2xl bg-moss/60 py-4 pr-12 pl-12 text-lg text-paper ring-1 ring-paper/10 placeholder:text-dust/60 focus:bg-moss focus:ring-2 focus:ring-brass focus:outline-none"
-          aria-label="Search books" enterKeyHint="search" />
-        {search.isFetching ? <Loader2 className="absolute top-1/2 right-4 -translate-y-1/2 animate-spin text-brass" size={20} />
-          : q && <button onClick={() => setQ("")} className="absolute top-1/2 right-4 -translate-y-1/2 text-dust hover:text-paper" aria-label="Clear search"><X size={20} /></button>}
+    <section className="mt-8">
+      <div className="mb-8 flex items-center gap-4">
+        <div className="flex rounded-xl bg-moss/60 p-1 ring-1 ring-paper/10">
+          <button className={t("books")} onClick={() => setTab("books")}>Books <span className="opacity-70">{books.length}</span></button>
+          <button className={t("authors")} onClick={() => setTab("authors")}>Authors <span className="opacity-70">{authors.length}</span></button>
+        </div>
       </div>
-
-      {term.length >= 2 ? (
-        <section className="mt-10">
-          {search.error ? <p className="text-rust">{(search.error as Error).message}</p>
-            : search.data && search.data.length === 0 ? <p className="text-dust">No books match “{term}”. Try the author's surname or fewer words.</p>
-            : search.data && <>
-                <h2 className="mb-6 text-sm text-dust">{search.data.length} results for “{term}”</h2>
-                <Shelf books={search.data} onOpen={setOpen} />
-              </>}
-        </section>
-      ) : (
-        <>
-          {active.length > 0 && (
-            <section className="mt-12">
-              <h2 className="mb-4 font-serif text-2xl font-medium">On the way to you</h2>
-              <OnTheWay reqs={active} />
-            </section>
-          )}
-          <section className="mt-12">
-            <h2 className="mb-6 font-serif text-2xl font-medium">Recently added to the library</h2>
-            {shelf.isLoading ? <ShelfSkeleton />
-              : shelf.error ? <p className="text-dust">The library shelf couldn't load: {(shelf.error as Error).message}</p>
-              : shelf.data?.length ? <Shelf books={shelf.data} onOpen={setOpen} />
-              : <p className="text-dust">The shelf is empty. Search above to request the first book.</p>}
-          </section>
-        </>
-      )}
-      {open && <BookSheet book={open} onClose={() => setOpen(null)} />}
-    </div>
+      {tab === "books" ? (books.length ? <BookGrid books={books} onOpen={onOpen} />
+        : <p className="text-dust">No books match “{term}”. Try the author's surname or fewer words.</p>)
+        : authors.length ? <div className="flex flex-wrap gap-x-4 gap-y-8">{authors.map((a) => <AuthorChip key={a.foreign_author_id} a={a} />)}</div>
+        : <p className="text-dust">No authors match “{term}”.</p>}
+    </section>
   );
 }
 
-function ShelfSkeleton() {
+export default function Discover() {
+  const me = useMe();
+  const [params, setParams] = useSearchParams();
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const [open, setOpen] = useState<Book | null>(null);
+  const term = useDebounced(q.trim());
+  useEffect(() => { setParams(term ? { q: term } : {}, { replace: true }); }, [term, setParams]);
+
+  const disc = useQuery({ queryKey: ["discover"], queryFn: () => api<D>("/discover"), enabled: term.length < 2 });
+  const reqs = useQuery({ queryKey: ["requests", "mine"], queryFn: () => api<Req[]>("/requests"), refetchInterval: 20_000 });
+  const active = (reqs.data ?? []).filter((r) => ["requested", "searching", "downloading"].includes(r.status));
+  const hour = new Date().getHours();
+  const greeting = hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const d = disc.data;
+
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-x-5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
-      {Array.from({ length: 6 }).map((_, i) => <div key={i} className="ledge px-1.5"><div className="aspect-[2/3] animate-pulse rounded bg-moss/60" /></div>)}
+    <div>
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{greeting}, {me?.username}.</h1>
+          {d && <p className="mt-1 text-dust">{d.stats.books.toLocaleString()} books from {d.stats.authors.toLocaleString()} authors on the shelves.</p>}
+        </div>
+        <div className="relative w-full lg:max-w-md">
+          <Search className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-dust" size={19} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search books and authors"
+            className="w-full rounded-2xl bg-moss/60 py-3.5 pr-11 pl-11 text-paper ring-1 ring-paper/10 placeholder:text-dust/60 focus:bg-moss focus:ring-2 focus:ring-brass focus:outline-none"
+            aria-label="Search books and authors" enterKeyHint="search" />
+          {q && term !== q.trim() ? <Loader2 className="absolute top-1/2 right-4 -translate-y-1/2 animate-spin text-brass" size={18} />
+            : q && <button onClick={() => setQ("")} className="absolute top-1/2 right-4 -translate-y-1/2 text-dust hover:text-paper" aria-label="Clear search"><X size={18} /></button>}
+        </div>
+      </div>
+
+      {term.length >= 2 ? <SearchResults term={term} onOpen={setOpen} /> : (
+        <div className="mt-6">
+          {disc.isLoading ? <div className="mt-10"><RowSkeleton /></div>
+            : disc.error ? <p className="mt-10 rounded-xl bg-rust/10 p-4 text-rust ring-1 ring-rust/25">Couldn't reach Chaptarr: {(disc.error as Error).message}</p>
+            : d && <>
+              {d.featured && <Featured b={d.featured} onOpen={setOpen} />}
+              <div className="mt-10">
+                {active.length > 0 && <Section title="On the way to you"><OnTheWay reqs={active} /></Section>}
+                {d.recommended.length > 0 && (
+                  <Section title="Recommended for you" hint="More from authors you and the library already read">
+                    <BookRow books={d.recommended.filter((b) => b.foreign_book_id !== d.featured?.foreign_book_id)} onOpen={setOpen} />
+                  </Section>
+                )}
+                {d.authors.length > 0 && <Section title="Authors on the shelves"><AuthorRow authors={d.authors} /></Section>}
+                <Section title="Recently added" hint="Ready to send to your Kindle">
+                  {d.recent.length ? <BookRow books={d.recent} onOpen={setOpen} />
+                    : <p className="text-dust">Nothing has arrived yet. Search above to request the first book.</p>}
+                </Section>
+              </div>
+            </>}
+        </div>
+      )}
+      {open && <BookSheet book={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }

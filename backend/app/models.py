@@ -12,8 +12,8 @@ class Status(str, Enum):
     requested = "requested"
     searching = "searching"
     downloading = "downloading"
-    imported = "imported"  # Chaptarr has the file
-    in_library = "in_library"  # found in CWA
+    imported = "imported"  # Chaptarr has the file: the book is available
+    in_library = "in_library"  # legacy, treated like imported
     sent = "sent"  # delivered to Kindle via CWA
     failed = "failed"
 

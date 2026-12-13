@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from ..clients.chaptarr import ChaptarrClient, ChaptarrError
 from ..db import get_session
-from ..models import ACTIVE_STATUSES, Request, Status, User, utcnow
+from ..models import Request, Status, User, utcnow
 from ..security import current_user
 
 router = APIRouter(prefix="/api/requests", tags=["requests"])
@@ -51,6 +51,8 @@ async def create(body: RequestIn, user: User = Depends(current_user), session: S
     try:
         book = await ChaptarrClient().request_book(body.foreign_book_id, f"{body.title} {body.author}".strip())
         req.chaptarr_book_id = book.get("id")
+        if (book.get("statistics") or {}).get("bookFileCount"):
+            req.status, req.progress = Status.imported, 1.0
     except ChaptarrError as e:
         req.status, req.error = Status.failed, str(e)
     session.add(req)
@@ -59,6 +61,26 @@ async def create(body: RequestIn, user: User = Depends(current_user), session: S
     if req.status == Status.failed:
         raise HTTPException(502, req.error)
     return out(req, {user.id: user.username})
+
+
+class BulkIn(BaseModel):
+    books: list[RequestIn]
+
+
+@router.post("/bulk")
+async def bulk(body: BulkIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """Request several books at once (e.g. every missing book by an author). Max 30."""
+    made, skipped, errors = 0, 0, []
+    for b in body.books[:30]:
+        try:
+            await create(b, user, session)
+            made += 1
+        except HTTPException as e:
+            if e.status_code == 409:
+                skipped += 1
+            else:
+                errors.append(f"{b.title}: {e.detail}")
+    return {"requested": made, "skipped": skipped, "errors": errors}
 
 
 def _owned(req_id: int, user: User, session: Session) -> Request:
@@ -83,7 +105,7 @@ async def retry(req_id: int, user: User = Depends(current_user), session: Sessio
         except ChaptarrError as e:
             raise HTTPException(502, str(e))
     elif req.status == Status.sent:  # resend to Kindle
-        req.status, req.sent_at = Status.in_library, None
+        req.status, req.sent_at = Status.imported, None
     session.add(req)
     session.commit()
     return out(req, _users(session))
@@ -100,7 +122,8 @@ def stats(user: User = Depends(current_user), session: Session = Depends(get_ses
     reqs = session.exec(select(Request).where(Request.user_id == user.id)).all()
     return {
         "total": len(reqs),
-        "active": sum(r.status in ACTIVE_STATUSES for r in reqs),
+        "active": sum(r.status in (Status.requested, Status.searching, Status.downloading) for r in reqs),
+        "available": sum(r.status in (Status.imported, Status.in_library) for r in reqs),
         "sent": sum(r.status == Status.sent for r in reqs),
         "failed": sum(r.status == Status.failed for r in reqs),
     }

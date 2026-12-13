@@ -4,22 +4,23 @@ const STEPS = [
   { key: "requested", label: "Requested" },
   { key: "searching", label: "Searching" },
   { key: "downloading", label: "Downloading" },
-  { key: "in_library", label: "In library" },
+  { key: "available", label: "Available" },
   { key: "sent", label: "On Kindle" },
 ] as const;
 
 const rank: Record<Status, number> = { requested: 0, searching: 1, downloading: 2, imported: 3, in_library: 3, sent: 4, failed: -1 };
 
 export const statusLabel: Record<Status, string> = {
-  requested: "Requested", searching: "Searching", downloading: "Downloading", imported: "Importing",
-  in_library: "In library", sent: "On your Kindle", failed: "Failed",
+  requested: "Requested", searching: "Searching", downloading: "Downloading", imported: "Available",
+  in_library: "Available", sent: "On your Kindle", failed: "Failed",
 };
 
-export function StatusPill({ status }: { status: Status }) {
+export function StatusPill({ status, small }: { status: Status; small?: boolean }) {
+  const avail = status === "imported" || status === "in_library";
   const tone = status === "sent" ? "bg-brass text-ink" : status === "failed" ? "bg-rust/20 text-rust ring-1 ring-rust/40"
-    : status === "in_library" ? "bg-paper/90 text-ink" : "bg-fern/70 text-paper ring-1 ring-paper/10";
-  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${tone}`}>
-    {status !== "sent" && status !== "failed" && status !== "in_library" && <span className="size-1.5 rounded-full bg-brass-hi animate-pulse" />}
+    : avail ? "bg-paper/90 text-ink" : "bg-ink/80 text-paper ring-1 ring-paper/15 backdrop-blur";
+  return <span className={`inline-flex items-center gap-1.5 rounded-full font-semibold ${small ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs"} ${tone}`}>
+    {status !== "sent" && status !== "failed" && !avail && <span className="size-1.5 rounded-full bg-brass-hi animate-pulse" />}
     {statusLabel[status]}
   </span>;
 }

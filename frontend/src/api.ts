@@ -1,10 +1,25 @@
 export type User = { id: number; username: string; is_admin: boolean; kindle_email: string; auto_send: boolean };
 export type Status = "requested" | "searching" | "downloading" | "imported" | "in_library" | "sent" | "failed";
 export type Book = {
-  foreign_book_id: string; title: string; author: string; overview: string; cover_url: string;
-  year: number | null; rating: number | null; pages: number | null; genres: string[]; has_file: boolean;
-  request: { id: number; status: Status; user_id: number } | null;
+  foreign_book_id: string; title: string; author: string; author_id: number | null; foreign_author_id: string;
+  overview: string; cover_url: string; year: number | null; rating: number | null; votes: number;
+  pages: number | null; genres: string[]; has_file: boolean;
+  request: { id: number; status: Status; mine: boolean } | null;
 };
+export type Author = {
+  id: number | null; foreign_author_id: string; name: string; overview: string; image_url: string;
+  book_count: number; available_count: number; monitored: boolean; follows_new: boolean; genres: string[]; rating: number | null;
+};
+export type Discover = { featured: Book | null; recommended: Book[]; recent: Book[]; authors: Author[]; stats: { books: number; authors: number } };
+
+export const authorPath = (a: { id?: number | null; author_id?: number | null; foreign_author_id: string; name?: string; author?: string }) => {
+  const id = a.id ?? a.author_id;
+  return id ? `/author/${id}` : `/author/new/${a.foreign_author_id}?name=${encodeURIComponent(a.name ?? a.author ?? "")}`;
+};
+export const requestBody = (b: Book, send_to_kindle = true) => ({
+  foreign_book_id: b.foreign_book_id, title: b.title, author: b.author, cover_url: b.cover_url,
+  overview: b.overview, year: b.year, send_to_kindle,
+});
 export type Req = {
   id: number; user_id: number; username: string; foreign_book_id: string; title: string; author: string;
   cover_url: string; overview: string; year: number | null; status: Status; progress: number; error: string;
