@@ -44,14 +44,28 @@ def _annotate(books: list[dict], session: Session, user: User, library: list[dic
     return books
 
 
+THIN = 5  # fewer /search books than this and we also ask /book/lookup
+
+
+async def _lookup_if_thin(c: ChaptarrClient, term: str, mixed) -> list | Exception:
+    """Each provider call counts against Hardcover's rate limit: only make the second when the first fell short."""
+    if not isinstance(mixed, Exception) and sum(1 for i in mixed if i.get("book")) >= THIN:
+        return []
+    try:
+        return await c.lookup(term)
+    except ChaptarrError as e:
+        return e
+
+
 @router.get("/books/search")
 async def search(q: str = Query(min_length=3), user: User = Depends(current_user), session: Session = Depends(get_session)):
     """Merged, cleaned and ranked results from Chaptarr (see app/search.py)."""
     c = ChaptarrClient()
-    mixed, lookup, lib = await asyncio.gather(c.search(q), c.lookup(q), _library(c), return_exceptions=True)
+    mixed, lib = await asyncio.gather(c.search(q), _library(c), return_exceptions=True)
     if isinstance(lib, Exception):
         _fail(lib)
     library, amap = lib
+    lookup = await _lookup_if_thin(c, q, mixed)
     # Either source alone still gives a usable page; only fail if both did.
     if isinstance(mixed, Exception) and isinstance(lookup, Exception):
         raise HTTPException(429 if isinstance(mixed, RateLimited) else 502, str(mixed))
@@ -154,10 +168,11 @@ async def author(author_id: int, user: User = Depends(current_user), session: Se
 async def author_lookup(foreign_author_id: str, name: str, user: User = Depends(current_user), session: Session = Depends(get_session)):
     """An author not in the library yet: their details plus every book Chaptarr's search lists for them."""
     c = ChaptarrClient()
-    mixed, lookup, lib = await asyncio.gather(c.search(name), c.lookup(name), _library(c), return_exceptions=True)
+    mixed, lib = await asyncio.gather(c.search(name), _library(c), return_exceptions=True)
     if isinstance(lib, Exception):
         _fail(lib)
     library = lib[0]
+    lookup = await _lookup_if_thin(c, name, mixed)
     if isinstance(mixed, Exception):
         raise HTTPException(429 if isinstance(mixed, RateLimited) else 502, str(mixed))
     lookup = [] if isinstance(lookup, Exception) else lookup

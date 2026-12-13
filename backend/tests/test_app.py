@@ -105,3 +105,78 @@ def test_bad_login():
     with TestClient(app) as c:
         assert c.post("/api/auth/login", json={"username": "x", "password": "y"}).status_code == 401
         assert c.get("/api/requests").status_code == 401
+
+
+@respx.mock
+def test_rate_limited_request_is_queued_then_retried():
+    import asyncio
+    from app.clients import chaptarr
+    respx.get("http://cwa/login").respond(200, text=LOGIN_HTML)
+    respx.post("http://cwa/login").respond(302, headers={"location": "/", "set-cookie": "session=abc; Path=/"})
+    respx.get("http://cwa/me").respond(200, text=ME_HTML)
+    respx.get("http://chaptarr/api/v1/book").respond(200, json=[])
+    search = respx.get(url__regex=r"http://chaptarr/api/v1/search.*").respond(429, text="Too Many Requests")
+    lookup = respx.get(url__regex=r"http://chaptarr/api/v1/book/lookup.*").respond(429, text="Too Many Requests")
+    respx.get("http://chaptarr/api/v1/rootfolder").respond(200, json=[{"path": "/books"}])
+    respx.get("http://chaptarr/api/v1/qualityprofile").respond(200, json=[{"id": 1}])
+    respx.get("http://chaptarr/api/v1/metadataprofile").respond(200, json=[{"id": 2}])
+    add = respx.post("http://chaptarr/api/v1/book").respond(201, json={"foreignBookId": "hc:506116", "id": 9})
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": []})
+    respx.get("http://chaptarr/api/v1/book/9").respond(200, json={"id": 9, "statistics": {"bookFileCount": 0}})
+
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"username": "will", "password": "pw"}).status_code == 200
+        r = c.post("/api/requests", json={"foreign_book_id": "hc:506116", "title": "Hate", "author": "Tate James"})
+        assert r.status_code == 201, r.text
+        assert r.json()["status"] == "requested" and r.json()["error"].startswith("Queued")
+        req_id = r.json()["id"]
+
+    asyncio.run(worker.tick())  # still paused: nothing sent
+    assert not add.calls
+
+    chaptarr._paused_until.clear()
+    search.respond(200, json=[{"book": {"foreignBookId": "hc:506116", "title": "Hate", "author": {"authorName": "Tate James"}}}])
+    asyncio.run(worker.tick())
+    assert add.calls
+    with Session(get_engine()) as s:
+        req = s.get(Request, req_id)
+        assert req.chaptarr_book_id == 9 and req.error == "" and req.status == Status.searching
+
+
+@respx.mock
+def test_failed_request_is_retried_automatically():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app.models import User
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": []})
+    cmd = respx.post("http://chaptarr/api/v1/command").respond(201, json={})
+    respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})
+    with Session(get_engine()) as s:
+        uid = s.exec(__import__("sqlmodel").select(User)).first().id
+        old = datetime.now(timezone.utc) - timedelta(hours=2)
+        req = Request(user_id=uid, foreign_book_id="x1", title="X", chaptarr_book_id=11, status=Status.failed,
+                      error="boom", updated_at=old)
+        fresh = Request(user_id=uid, foreign_book_id="x2", title="Y", chaptarr_book_id=12, status=Status.failed,
+                        error="boom")
+        s.add(req); s.add(fresh); s.commit(); rid, fid = req.id, fresh.id
+    asyncio.run(worker.tick())
+    assert len(cmd.calls) == 1
+    with Session(get_engine()) as s:
+        assert s.get(Request, rid).status == Status.searching and s.get(Request, rid).error == ""
+        assert s.get(Request, fid).status == Status.failed  # not due yet
+
+
+@respx.mock
+def test_search_skips_lookup_when_search_is_enough():
+    respx.get("http://cwa/login").respond(200, text=LOGIN_HTML)
+    respx.post("http://cwa/login").respond(302, headers={"location": "/", "set-cookie": "session=abc; Path=/"})
+    respx.get("http://cwa/me").respond(200, text=ME_HTML)
+    respx.get("http://chaptarr/api/v1/book").respond(200, json=[])
+    respx.get("http://chaptarr/api/v1/author").respond(200, json=[])
+    hits = [{"book": {"foreignBookId": f"hc:{i}", "title": f"Dune {i}", "author": {"authorName": "F"}}} for i in range(6)]
+    respx.get(url__regex=r"http://chaptarr/api/v1/search.*").respond(200, json=hits)
+    lookup = respx.get(url__regex=r"http://chaptarr/api/v1/book/lookup.*").respond(200, json=[])
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"username": "will", "password": "pw"}).status_code == 200
+        assert len(c.get("/api/books/search", params={"q": "dune"}).json()["books"]) == 6
+    assert not lookup.calls

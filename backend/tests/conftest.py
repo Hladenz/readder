@@ -17,4 +17,5 @@ def _fresh_chaptarr_caches():
     chaptarr.clear_cache()
     chaptarr._search_cache.clear()
     chaptarr._paused_until.clear()
+    chaptarr._known_books.clear()
     yield

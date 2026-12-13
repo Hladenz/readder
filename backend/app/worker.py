@@ -2,11 +2,11 @@
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from .clients.chaptarr import ChaptarrClient, ChaptarrError
+from .clients.chaptarr import ChaptarrClient, ChaptarrError, paused_for
 from .clients.cwa import CWAAuthError, CWAError
 from .config import get_settings
 from .db import get_engine
@@ -15,6 +15,7 @@ from .models import ACTIVE_STATUSES, Request, Status, User
 
 log = logging.getLogger("readder.worker")
 MAX_SEND_ATTEMPTS = 5
+AUTO_RETRY_AFTER = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=24)]  # for requests Chaptarr couldn't take
 
 
 def _touch(req: Request, status: Status | None = None, error: str = "") -> None:
@@ -57,9 +58,46 @@ async def deliver(session: Session, req: Request, user: User) -> None:
     _touch(req, Status.sent)
 
 
+def _due_for_retry(req: Request, now: datetime) -> bool:
+    """Failed before reaching the library (not a Kindle send failure), and its next retry slot has come."""
+    if req.status != Status.failed or req.cwa_book_id or req.attempts >= len(AUTO_RETRY_AFTER):
+        return False
+    updated = req.updated_at if req.updated_at.tzinfo else req.updated_at.replace(tzinfo=timezone.utc)
+    return now - updated >= AUTO_RETRY_AFTER[req.attempts]
+
+
+async def retry_failed(session: Session, chaptarr: ChaptarrClient) -> None:
+    """Give failed requests another go on a growing schedule (1h, 6h, 24h). One per tick."""
+    from .routes.requests import submit
+    now = datetime.now(timezone.utc)
+    failed = session.exec(select(Request).where(Request.status == Status.failed)).all()
+    req = next((r for r in failed if _due_for_retry(r, now)), None)
+    if not req:
+        return
+    tries = req.attempts + 1
+    try:
+        if req.chaptarr_book_id:
+            await chaptarr.command("BookSearch", bookIds=[req.chaptarr_book_id])
+            req.status, req.error = Status.searching, ""
+        else:
+            req.status = Status.requested
+            await submit(req)
+    except ChaptarrError as e:
+        _touch(req, Status.failed, f"{e} (tried again automatically {tries}x)")
+    req.attempts = tries if req.status == Status.failed else 0
+    req.updated_at = now
+    session.add(req)
+    session.commit()
+
+
 async def tick() -> None:
     chaptarr = ChaptarrClient()
     with Session(get_engine()) as session:
+        if not paused_for():
+            try:
+                await retry_failed(session, chaptarr)
+            except Exception:  # noqa: BLE001
+                log.exception("auto-retry failed")
         reqs = session.exec(select(Request).where(Request.status.in_(list(ACTIVE_STATUSES)))).all()
         if not reqs:
             return
@@ -68,6 +106,17 @@ async def tick() -> None:
         except ChaptarrError as e:
             log.warning("queue: %s", e)
             queue = {}
+
+        # Requests that never reached Chaptarr (rate-limited): send one per tick once the pause is over.
+        if not paused_for():
+            if waiting := next((r for r in reqs if r.status == Status.requested and not r.chaptarr_book_id), None):
+                from .routes.requests import submit
+                try:
+                    await submit(waiting)
+                except ChaptarrError as e:
+                    _touch(waiting, Status.failed, str(e))
+                waiting.updated_at = datetime.now(timezone.utc)
+                session.add(waiting)
 
         for req in reqs:
             try:

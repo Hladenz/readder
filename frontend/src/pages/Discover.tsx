@@ -1,19 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Loader2, Search, Send, Star, X } from "lucide-react";
+import { BookOpen, Search, Send, Star, X } from "lucide-react";
 import { api, authorPath, type Author, type Book, type Discover as D, type Req, type SearchResult } from "../api";
 import { useMe } from "../auth";
 import Cover from "../components/Cover";
 import BookSheet from "../components/BookSheet";
 import { StatusPill } from "../components/StatusTrail";
 import { AuthorPhoto, AuthorRow, BookGrid, BookRow, RowSkeleton, Section } from "../components/Shelf";
-
-function useDebounced(v: string, ms = 650) {
-  const [d, setD] = useState(v);
-  useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]);
-  return d;
-}
 
 function Featured({ b, onOpen }: { b: Book; onOpen: (b: Book) => void }) {
   const blurb = b.overview.replace(/<[^>]+>/g, " ").trim();
@@ -137,7 +131,9 @@ export default function Discover() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [open, setOpen] = useState<Book | null>(null);
-  const term = useDebounced(q.trim());
+  // Search only on Enter: every search costs a call against the metadata provider's rate limit.
+  const [term, setTerm] = useState(q.trim());
+  useEffect(() => { if (!q.trim()) setTerm(""); }, [q]);
   useEffect(() => { setParams(term ? { q: term } : {}, { replace: true }); }, [term, setParams]);
 
   const disc = useQuery({ queryKey: ["discover"], queryFn: () => api<D>("/discover"), enabled: term.length < 3 });
@@ -154,14 +150,14 @@ export default function Discover() {
           <h1 className="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{greeting}, {me?.username}.</h1>
           {d && <p className="mt-1 text-dust">{d.stats.books.toLocaleString()} books from {d.stats.authors.toLocaleString()} authors on the shelves.</p>}
         </div>
-        <div className="relative w-full lg:max-w-md">
+        <form className="relative w-full lg:max-w-md" role="search" onSubmit={(e) => { e.preventDefault(); setTerm(q.trim()); (document.activeElement as HTMLElement | null)?.blur(); }}>
           <Search className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-dust" size={19} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search books and authors"
             className="w-full rounded-2xl bg-moss/60 py-3.5 pr-11 pl-11 text-paper ring-1 ring-paper/10 placeholder:text-dust/60 focus:bg-moss focus:ring-2 focus:ring-brass focus:outline-none"
             aria-label="Search books and authors" enterKeyHint="search" />
-          {q && term !== q.trim() ? <Loader2 className="absolute top-1/2 right-4 -translate-y-1/2 animate-spin text-brass" size={18} />
-            : q && <button onClick={() => setQ("")} className="absolute top-1/2 right-4 -translate-y-1/2 text-dust hover:text-paper" aria-label="Clear search"><X size={18} /></button>}
-        </div>
+          {q && <button type="button" onClick={() => setQ("")} className="absolute top-1/2 right-4 -translate-y-1/2 text-dust hover:text-paper" aria-label="Clear search"><X size={18} /></button>}
+          {q.trim().length >= 3 && q.trim() !== term && <p className="absolute top-full left-4 mt-1.5 text-xs text-dust">Press Enter to search</p>}
+        </form>
       </div>
 
       {me && !me.kindle_email && (

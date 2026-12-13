@@ -2,12 +2,27 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from ..clients.chaptarr import ChaptarrClient, ChaptarrError
+from ..clients.chaptarr import ChaptarrClient, ChaptarrError, RateLimited
 from ..db import get_session
 from ..models import Request, Status, User, utcnow
 from ..security import current_user
 
 router = APIRouter(prefix="/api/requests", tags=["requests"])
+
+
+QUEUED = "Queued: book search is busy right now. Readder will send this request on its own in a minute or two."
+
+
+async def submit(req: Request) -> None:
+    """Hand a request to Chaptarr. If rate-limited, leave it queued for the worker to retry."""
+    try:
+        book = await ChaptarrClient().request_book(req.foreign_book_id, f"{req.title} {req.author}".strip(), req.title)
+    except RateLimited:
+        req.status, req.error = Status.requested, QUEUED
+        return
+    req.chaptarr_book_id, req.error = book.get("id"), ""
+    if (book.get("statistics") or {}).get("bookFileCount"):
+        req.status, req.progress = Status.imported, 1.0
 
 
 class RequestIn(BaseModel):
@@ -49,10 +64,7 @@ async def create(body: RequestIn, user: User = Depends(current_user), session: S
     req = existing or Request(user_id=user.id, **body.model_dump())
     req.status, req.error, req.attempts, req.updated_at = Status.requested, "", 0, utcnow()
     try:
-        book = await ChaptarrClient().request_book(body.foreign_book_id, f"{body.title} {body.author}".strip())
-        req.chaptarr_book_id = book.get("id")
-        if (book.get("statistics") or {}).get("bookFileCount"):
-            req.status, req.progress = Status.imported, 1.0
+        await submit(req)
     except ChaptarrError as e:
         req.status, req.error = Status.failed, str(e)
     session.add(req)
@@ -98,10 +110,10 @@ async def retry(req_id: int, user: User = Depends(current_user), session: Sessio
         try:
             if req.chaptarr_book_id:
                 await ChaptarrClient().command("BookSearch", bookIds=[req.chaptarr_book_id])
+                req.status = Status.searching
             else:
-                book = await ChaptarrClient().request_book(req.foreign_book_id, f"{req.title} {req.author}")
-                req.chaptarr_book_id = book.get("id")
-            req.status = Status.searching
+                req.status = Status.requested
+                await submit(req)
         except ChaptarrError as e:
             raise HTTPException(502, str(e))
     elif req.status == Status.sent:  # resend to Kindle

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Library, ListChecks, Settings2, UserRound } from "lucide-react";
 import { api } from "./api";
 import { useMeQuery } from "./auth";
+import { useArrivalNotices } from "./notify";
 import Login from "./pages/Login";
 import Discover from "./pages/Discover";
 import Requests from "./pages/Requests";
@@ -17,6 +18,11 @@ function Logo() {
       <span className="font-serif text-2xl font-semibold tracking-tight">Readder</span>
     </span>
   );
+}
+
+function Notices() {
+  useArrivalNotices();
+  return null;
 }
 
 export default function App() {
@@ -37,6 +43,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[248px_1fr]">
+      <Notices />
       <aside className="sticky top-0 hidden h-dvh flex-col border-r border-paper/5 bg-ink/60 p-5 lg:flex">
         <Logo />
         <nav className="mt-10 flex flex-col gap-1">

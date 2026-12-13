@@ -97,6 +97,16 @@ BACKOFF = 60  # seconds to stop calling an endpoint after it is rate-limited
 _search_cache: dict[tuple[str, str], tuple[float, list]] = {}
 _inflight: dict[tuple[str, str], "asyncio.Future"] = {}
 _paused_until: dict[str, float] = {}
+_known_books: dict[str, dict] = {}  # foreignBookId -> full resource seen in any search, so requests need no new search
+
+
+def _remember(data: list) -> None:
+    for item in data:
+        b = item.get("book") if "book" in item or "author" in item else item
+        if b and b.get("foreignBookId"):
+            _known_books[str(b["foreignBookId"])] = b
+    while len(_known_books) > 5000:
+        _known_books.pop(next(iter(_known_books)))
 
 
 class RateLimited(ChaptarrError):
@@ -124,6 +134,7 @@ async def _metadata_call(kind: str, term: str, fetch) -> list:
     _inflight[key] = fut
     try:
         data = await fetch() or []
+        _remember(data)
         _search_cache[key] = (time.monotonic(), data)
         if len(_search_cache) > 500:
             for k, _ in sorted(_search_cache.items(), key=lambda kv: kv[1][0])[:100]:
@@ -141,6 +152,12 @@ async def _metadata_call(kind: str, term: str, fetch) -> list:
         raise e
     finally:
         _inflight.pop(key, None)
+
+
+def paused_for() -> float:
+    """Seconds until metadata searches may be tried again (0 if they can go now)."""
+    now = time.monotonic()
+    return max([0.0] + [t - now for t in _paused_until.values()])
 
 
 def clear_cache() -> None:
@@ -242,27 +259,36 @@ class ChaptarrClient:
         mp = cfg.chaptarr_metadata_profile_id or folder.get("ebookMetadataProfileId") or (await self.metadata_profiles())[0]["id"]
         return folder["path"], qp, mp
 
-    async def find_book(self, foreign_book_id: str, term: str) -> dict | None:
-        """Chaptarr's own resource for a book: library first, then search, then lookup."""
+    async def find_book(self, foreign_book_id: str, term: str, title: str = "") -> dict | None:
+        """Chaptarr's own resource for a book: library first, then search, then lookup.
+
+        Raises RateLimited rather than returning None while searches are paused, because a
+        paused search answers from stale cache and a miss then means nothing.
+        """
         known = next((b for b in await self.books() if str(b.get("foreignBookId")) == foreign_book_id), None)
         if known:
             return known
-        for item in await self.search(term):
-            if str((item.get("book") or {}).get("foreignBookId")) == foreign_book_id:
-                return item["book"]
+        if seen := _known_books.get(foreign_book_id):  # the user found it in a search we already made
+            return seen
+        for q in dict.fromkeys(q for q in (term, title) if q):
+            for item in await self.search(q):
+                if str((item.get("book") or {}).get("foreignBookId")) == foreign_book_id:
+                    return item["book"]
         for q in (term, foreign_book_id):
             hit = next((b for b in await self.lookup(q) if str(b.get("foreignBookId")) == foreign_book_id), None)
             if hit:
                 return hit
+        if paused_for():
+            raise RateLimited("The book metadata provider is rate-limiting searches")
         return None
 
-    async def request_book(self, foreign_book_id: str, term: str) -> dict:
+    async def request_book(self, foreign_book_id: str, term: str, title: str = "") -> dict:
         """Add (or monitor + search) a book as an EBOOK. Returns the Chaptarr book resource.
 
         `term` is the text the user saw the book under (title + author), used to find
         Chaptarr's full resource so we can post it back.
         """
-        book = await self.find_book(foreign_book_id, term)
+        book = await self.find_book(foreign_book_id, term, title)
         if book is None:
             raise ChaptarrError("Book not found in Chaptarr metadata")
         clear_cache()

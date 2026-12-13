@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, authorPath, requestBody, seriesLabel, type Book, type Req } from "../api";
 import { useMe } from "../auth";
 import Cover from "./Cover";
+import { askToNotify } from "../notify";
 import { StatusPill } from "./StatusTrail";
 
 export default function BookSheet({ book, onClose }: { book: Book; onClose: () => void }) {
@@ -24,6 +25,7 @@ export default function BookSheet({ book, onClose }: { book: Book; onClose: () =
     mutationFn: () => api<Req>("/requests", { method: "POST", json: requestBody(book, toKindle) }),
     onSuccess: (r) => {
       setDone(r);
+      askToNotify();
       for (const k of ["requests", "search", "discover", "author"]) qc.invalidateQueries({ queryKey: [k] });
     },
   });

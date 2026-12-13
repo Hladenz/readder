@@ -42,7 +42,9 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
             <Link to="/profile" className="text-brass hover:text-brass-hi">Check that Amazon accepts the library's emails</Link>.
           </p>
         )}
-        {r.error && <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>}
+        {r.error && (r.status === "failed"
+          ? <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>
+          : <p className="mt-4 rounded-lg bg-paper/5 px-3 py-2 text-sm text-dust ring-1 ring-paper/10">{r.error}</p>)}
         <div className="mt-4 flex flex-wrap gap-2">
           {(r.status === "failed" || r.status === "searching") && (
             <button className={btn} disabled={retry.isPending} onClick={() => retry.mutate()}><RotateCw size={14} />Search again</button>
@@ -85,7 +87,7 @@ export default function Requests() {
             {([["On the way", data.filter((r) => ["requested", "searching", "downloading"].includes(r.status)).length],
                ["Available", data.filter((r) => ["imported", "in_library"].includes(r.status)).length],
                ["Sent to Kindle", data.filter((r) => r.status === "sent").length],
-               ["Need attention", data.filter((r) => r.status === "failed" || r.error).length]] as const).map(([k, n]) => (
+               ["Need attention", data.filter((r) => r.status === "failed").length]] as const).map(([k, n]) => (
               <div key={k} className="min-w-36 flex-1 rounded-2xl bg-shelf/80 px-5 py-4 ring-1 ring-paper/5 sm:flex-none">
                 <p className="font-serif text-3xl font-semibold">{n}</p><p className="text-sm text-dust">{k}</p>
               </div>
