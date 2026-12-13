@@ -1,0 +1,26 @@
+export type User = { id: number; username: string; is_admin: boolean; kindle_email: string; auto_send: boolean };
+export type Status = "requested" | "searching" | "downloading" | "imported" | "in_library" | "sent" | "failed";
+export type Book = {
+  foreign_book_id: string; title: string; author: string; overview: string; cover_url: string;
+  year: number | null; rating: number | null; pages: number | null; genres: string[]; has_file: boolean;
+  request: { id: number; status: Status; user_id: number } | null;
+};
+export type Req = {
+  id: number; user_id: number; username: string; foreign_book_id: string; title: string; author: string;
+  cover_url: string; overview: string; year: number | null; status: Status; progress: number; error: string;
+  created_at: string; updated_at: string; sent_at: string | null; send_to_kindle: boolean;
+};
+
+export class ApiError extends Error { constructor(public status: number, msg: string) { super(msg); } }
+
+export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    credentials: "same-origin", ...init,
+    headers: init?.json !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
+  });
+  if (r.status === 204) return undefined as T;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(r.status, typeof data.detail === "string" ? data.detail : `Request failed (${r.status})`);
+  return data as T;
+}

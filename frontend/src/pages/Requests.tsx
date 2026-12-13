@@ -1,0 +1,87 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { RotateCw, Send, Trash2 } from "lucide-react";
+import { api, type Req } from "../api";
+import { useMe } from "../auth";
+import Cover from "../components/Cover";
+import StatusTrail, { StatusPill } from "../components/StatusTrail";
+
+const ago = (iso: string) => {
+  const s = (Date.now() - new Date(iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z").getTime()) / 1000;
+  const f = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (s < 3600) return f.format(-Math.max(1, Math.round(s / 60)), "minute");
+  if (s < 86400) return f.format(-Math.round(s / 3600), "hour");
+  return f.format(-Math.round(s / 86400), "day");
+};
+
+function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["requests"] });
+  const retry = useMutation({ mutationFn: () => api(`/requests/${r.id}/retry`, { method: "POST" }), onSuccess: refresh });
+  const del = useMutation({ mutationFn: () => api(`/requests/${r.id}`, { method: "DELETE" }), onSuccess: refresh });
+  const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-dust ring-1 ring-paper/10 hover:bg-moss hover:text-paper disabled:opacity-50";
+
+  return (
+    <li className="grid grid-cols-[64px_1fr] gap-4 rounded-2xl bg-shelf/80 p-4 ring-1 ring-paper/5 sm:grid-cols-[84px_1fr] sm:gap-6 sm:p-5">
+      <Cover src={r.cover_url} title={r.title} author={r.author} />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0">
+            <h3 className="font-serif text-xl leading-tight font-semibold">{r.title}</h3>
+            <p className="mt-0.5 text-sm text-dust">
+              {r.author}{showUser && <> for <span className="text-paper">{r.username}</span></>}, requested {ago(r.created_at)}
+            </p>
+          </div>
+          <StatusPill status={r.status} />
+        </div>
+        {r.status !== "failed" && <div className="mt-5 max-w-xl"><StatusTrail status={r.status} progress={r.progress} /></div>}
+        {r.error && <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(r.status === "failed" || r.status === "searching") && (
+            <button className={btn} disabled={retry.isPending} onClick={() => retry.mutate()}><RotateCw size={14} />Search again</button>
+          )}
+          {r.status === "sent" && <button className={btn} disabled={retry.isPending} onClick={() => retry.mutate()}><Send size={14} />Send again</button>}
+          <button className={btn} disabled={del.isPending} onClick={() => del.mutate()}><Trash2 size={14} />Remove</button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+export default function Requests() {
+  const me = useMe();
+  const [scope, setScope] = useState<"mine" | "all">("mine");
+  const { data, isLoading } = useQuery({
+    queryKey: ["requests", scope], queryFn: () => api<Req[]>(`/requests?scope=${scope}`), refetchInterval: 15_000,
+  });
+  const tab = (s: typeof scope) => `rounded-lg px-4 py-1.5 text-sm font-medium ${scope === s ? "bg-brass text-ink" : "text-dust hover:text-paper"}`;
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-serif text-4xl font-semibold tracking-tight">Requests</h1>
+          <p className="mt-2 text-dust">Follow each book from request to your Kindle.</p>
+        </div>
+        {me?.is_admin && (
+          <div className="flex rounded-xl bg-moss/60 p-1 ring-1 ring-paper/10">
+            <button className={tab("mine")} onClick={() => setScope("mine")}>Mine</button>
+            <button className={tab("all")} onClick={() => setScope("all")}>Everyone</button>
+          </div>
+        )}
+      </div>
+      {isLoading ? (
+        <div className="mt-8 space-y-4">{[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-2xl bg-shelf/70" />)}</div>
+      ) : data?.length ? (
+        <ul className="mt-8 space-y-4">{data.map((r) => <RequestRow key={r.id} r={r} showUser={scope === "all"} />)}</ul>
+      ) : (
+        <div className="mt-10 rounded-2xl border border-dashed border-paper/15 p-10 text-center">
+          <p className="font-serif text-2xl">Nothing requested yet</p>
+          <p className="mt-2 text-dust">Find a book and it will show up here while it's on its way.</p>
+          <Link to="/" className="mt-6 inline-block rounded-xl bg-brass px-5 py-2.5 font-semibold text-ink hover:bg-brass-hi">Find a book</Link>
+        </div>
+      )}
+    </div>
+  );
+}

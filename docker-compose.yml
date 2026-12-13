@@ -1,0 +1,20 @@
+services:
+  readder:
+    build: .
+    # image: ghcr.io/<you>/readder:latest
+    container_name: readder
+    ports:
+      - "5056:5056"
+    env_file: .env
+    volumes:
+      - ./config:/config
+      # Optional, read-only: lets Readder read the library and CWA users directly
+      # - /path/to/calibre-library:/calibre-library:ro
+      # - /path/to/cwa/config:/cwa-config:ro
+    restart: unless-stopped
+    # Put Readder on the same Docker network as Chaptarr and CWA so it can reach them by name:
+    # networks: [media]
+
+# networks:
+#   media:
+#     external: true

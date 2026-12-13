@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@import "@fontsource-variable/fraunces";
+@import "@fontsource-variable/figtree";
+
+@theme {
+  --color-ink: #0d1c16;
+  --color-shelf: #13291f;
+  --color-moss: #1d3a2d;
+  --color-fern: #2c5241;
+  --color-paper: #ece4d3;
+  --color-dust: #a7b3a6;
+  --color-brass: #c9a35c;
+  --color-brass-hi: #e3c27f;
+  --color-rust: #d0735a;
+  --font-serif: "Fraunces Variable", Georgia, serif;
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+}
+
+html { background: var(--color-ink); color: var(--color-paper); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+body { min-height: 100dvh; background:
+  radial-gradient(1200px 600px at 15% -10%, #24483a55, transparent 60%),
+  radial-gradient(900px 500px at 110% 10%, #c9a35c14, transparent 60%), var(--color-ink); }
+:focus-visible { outline: 2px solid var(--color-brass-hi); outline-offset: 3px; border-radius: 6px; }
+::selection { background: var(--color-brass); color: var(--color-ink); }
+
+/* A book cover with a spine: left-edge shading + page-block on the right */
+.book { position: relative; border-radius: 3px 6px 6px 3px; overflow: hidden; background: var(--color-moss);
+  box-shadow: 0 1px 0 #ffffff10 inset, 6px 10px 18px -6px #000a, 2px 2px 0 -1px #d9cfb9, 3px 3px 0 -1px #0004; }
+.book::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, #0006 0, #0000 4%, #fff2 5.5%, #0000 8%, #0000 92%, #0002 100%); }
+.book img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* The brass ledge a row of books stands on */
+.ledge { position: relative; padding-bottom: 22px; }
+.ledge::after { content: ""; position: absolute; left: -12px; right: -12px; bottom: 0; height: 12px; border-radius: 3px;
+  background: linear-gradient(#e3c27f, #a9823f 55%, #6e5427); box-shadow: 0 12px 22px -8px #000c; }
+
+.scroll-row { scrollbar-width: none; scroll-snap-type: x proximity; }
+.scroll-row::-webkit-scrollbar { display: none; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+.sheet-in { animation: rise .28s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
