@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from app.clients.cwa import parse_opds
 from app.db import get_engine
-from app.library import best_match
+from app.library import best_match, same_book
 from app.main import app
 from app.models import Request, Status
 from app import worker
@@ -164,6 +164,166 @@ def test_failed_request_is_retried_automatically():
     with Session(get_engine()) as s:
         assert s.get(Request, rid).status == Status.searching and s.get(Request, rid).error == ""
         assert s.get(Request, fid).status == Status.failed  # not due yet
+
+
+@respx.mock
+def test_blocked_import_is_explained_then_cleared():
+    import asyncio
+    from app.models import User
+    blocked = {"bookId": 21, "size": 100, "sizeleft": 0, "trackedDownloadState": "importBlocked", "statusMessages": [
+        {"title": "x", "messages": ["Import completion could not be proven"]},
+        {"title": "x.epub", "messages": ["Rejected: matched another book"]}]}
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": [blocked]})
+    book = respx.get("http://chaptarr/api/v1/book/21").respond(200, json={"id": 21, "statistics": {"bookFileCount": 0}})
+    respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})
+    respx.post("http://chaptarr/api/v1/command").respond(201, json={})
+    with Session(get_engine()) as s:
+        uid = s.exec(__import__("sqlmodel").select(User)).first().id
+        req = Request(user_id=uid, foreign_book_id="x21", title="Z", chaptarr_book_id=21, send_to_kindle=False)
+        s.add(req); s.commit(); rid = req.id
+    asyncio.run(worker.tick())
+    with Session(get_engine()) as s:
+        req = s.get(Request, rid)
+        assert req.status == Status.downloading
+        assert "manual import" in req.error and "Rejected: matched another book" in req.error
+    book.respond(200, json={"id": 21, "statistics": {"bookFileCount": 1}})
+    asyncio.run(worker.tick())
+    with Session(get_engine()) as s:
+        req = s.get(Request, rid)
+        assert req.status == Status.imported and req.error == ""
+
+
+def test_search_notes():
+    note = worker._search_note
+    assert note({"releases": []}) == "No copies found."
+    assert "2 of 8 indexers" in note({"releases": [], "indexersQueried": 8, "indexersFailed": 2})
+    out = note({"releases": [{"approved": False, "rejections": ["Unknown is not wanted in profile", "Not enough seeders: 2. Minimum seeders: 3"]},
+                             {"approved": False, "rejections": ["Not enough seeders: 0. Minimum seeders: 3"]}]})
+    assert out == "2 copies found, but none met your Chaptarr settings: too few seeders (2), file type not allowed or not stated (1)."
+    assert note({"releases": [{"approved": False, "rejections": []}]}) == "1 copy found, but it didn't meet your Chaptarr settings."
+
+
+def test_other_title():
+    from app.library import other_title
+    assert other_title("Through My Window", "A través de mi ventana")
+    assert other_title("Through My Window", "Из моего окна")
+    assert not other_title("The Reckoning", "Zodiac Academy 3: The Reckoning")
+    assert not other_title("Bully", "Bully (Fall Away, #1)")
+
+
+def test_old_database_gets_new_columns():
+    from sqlalchemy import text
+    from sqlmodel import create_engine
+    from app.db import _add_missing_columns
+    e = create_engine("sqlite://")
+    with e.begin() as c:
+        c.execute(text("CREATE TABLE request (id INTEGER PRIMARY KEY, title VARCHAR)"))
+        c.execute(text("INSERT INTO request (title) VALUES ('Old')"))
+    _add_missing_columns(e)
+    _add_missing_columns(e)  # safe to repeat
+    with e.begin() as c:
+        assert c.execute(text("SELECT title, searched_at, search_note, title_note FROM request")).one() == ("Old", None, "", "")
+
+
+@respx.mock
+@pytest.mark.parametrize("approved", [False, True])
+def test_missing_book_is_searched_daily_and_explained(approved):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app.models import User
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": []})
+    respx.get("http://chaptarr/api/v1/book/51").respond(200, json={"id": 51, "title": "A través de mi ventana", "statistics": {"bookFileCount": 0}})
+    respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})
+    rel = respx.get(url__regex=r"http://chaptarr/api/v1/release.*").respond(200, json={"releases": [{"approved": True}] if approved else []})
+    cmd = respx.post("http://chaptarr/api/v1/command").respond(201, json={"id": 1})
+    now = datetime.now(timezone.utc)
+    with Session(get_engine()) as s:
+        uid = s.exec(__import__("sqlmodel").select(User)).first().id
+        req = Request(user_id=uid, foreign_book_id="x51", title="Through My Window", chaptarr_book_id=51, status=Status.searching, updated_at=now)
+        s.add(req); s.commit(); rid = req.id
+
+    def load(**changes):
+        with Session(get_engine()) as s:
+            r = s.get(Request, rid)
+            for k, v in changes.items():
+                setattr(r, k, v)
+            s.add(r); s.commit(); s.refresh(r)
+            return r
+
+    asyncio.run(worker.tick())
+    assert not rel.calls and "A través de mi ventana" in load().title_note  # too soon to search, title already flagged
+    load(updated_at=now - timedelta(minutes=11))
+    asyncio.run(worker.tick())
+    asyncio.run(worker.tick())
+    assert len(rel.calls) == 1 and len(cmd.calls) == approved
+    assert load().search_note == ("Found a copy and asked Chaptarr to download it." if approved else "No copies found.")
+    load(searched_at=now - timedelta(hours=25))
+    rel.respond(500)
+    asyncio.run(worker.tick())
+    asyncio.run(worker.tick())
+    assert len(rel.calls) == 2 and load().search_note != worker.SEARCH_FAILED  # failed check: keeps the note, waits an hour
+    load(searched_at=now - timedelta(hours=25), search_note="")
+    asyncio.run(worker.tick())
+    assert load().search_note == worker.SEARCH_FAILED
+    with Session(get_engine()) as s:
+        s.delete(s.get(Request, rid)); s.commit()
+
+
+RECKONING = {"id": 31, "authorId": 1, "title": "The Reckoning", "releaseDate": "2019-10-04T00:00:00Z", "mediaType": "ebook",
+             "statistics": {"bookFileCount": 0}, "editions": [
+                 {"id": 1, "foreignEditionId": "paper", "isEbook": False, "monitored": False},
+                 {"id": 2, "foreignEditionId": "ebook", "isEbook": True, "monitored": True}]}
+DUPLICATE = {**RECKONING, "id": 70, "title": "Zodiac Academy 3: The Reckoning"}
+
+
+def test_series_prefixed_titles():
+    lib = [{"id": 2, "title": "Zodiac Academy 7: Heartless Sky", "author": "Caroline Peckham & Susanne Valenti"},
+           {"id": 11, "title": "Zodiac Academy 3: The Reckoning: An Academy Bully Romance (Beasts)", "author": "Caroline Peckham & Susanne Valenti"}]
+    assert best_match(lib, "The Reckoning", "Caroline Peckham")["id"] == 11
+    assert best_match(lib, "The Reckoning", "John Grisham") is None
+    assert best_match(lib, "The Awakening", "Caroline Peckham") is None
+    assert same_book(RECKONING, DUPLICATE) and same_book(DUPLICATE, RECKONING)
+    assert not same_book(RECKONING, {**DUPLICATE, "title": "Zodiac Academy 7: Heartless Sky"})
+    assert not same_book(RECKONING, {**DUPLICATE, "releaseDate": "2020-01-01T00:00:00Z"})
+    assert not same_book(RECKONING, {**DUPLICATE, "authorId": 2})
+
+
+@respx.mock
+@pytest.mark.parametrize("other,imports", [(DUPLICATE, 1), ({**DUPLICATE, "title": "Zodiac Academy 7: Heartless Sky"}, 0)])
+def test_blocked_import_of_duplicate_is_resolved_once(other, imports):
+    import asyncio
+    import json
+    from app.models import User
+    worker._import_tried.clear()
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": [
+        {"bookId": 31, "downloadId": "d1", "size": 1, "sizeleft": 0, "trackedDownloadState": "importBlocked"}]})
+    respx.get("http://chaptarr/api/v1/book/31").respond(200, json=RECKONING)
+    respx.get("http://chaptarr/api/v1/book/70").respond(200, json=other)
+    respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})
+    respx.get(url__regex=r"http://chaptarr/api/v1/manualimport.*").respond(200, json=[
+        {"path": "/d/x.epub", "quality": {}, "downloadId": "d1", "rejections": [], "book": {"id": 70}}])
+    cmd = respx.post("http://chaptarr/api/v1/command").respond(201, json={"id": 1})
+    with Session(get_engine()) as s:
+        uid = s.exec(__import__("sqlmodel").select(User)).first().id
+        req = Request(user_id=uid, foreign_book_id="x31", title="The Reckoning", chaptarr_book_id=31, send_to_kindle=False)
+        s.add(req); s.commit(); rid = req.id
+
+    def sent():
+        bodies = [json.loads(c.request.content) for c in cmd.calls]
+        return [b["files"][0] for b in bodies if b["name"] == "ManualImport"]
+
+    def error():
+        with Session(get_engine()) as s:
+            return s.get(Request, rid).error
+
+    asyncio.run(worker.tick())
+    assert len(sent()) == imports and bool(error()) == (not imports)
+    if imports:
+        assert sent()[0]["bookId"] == 31 and sent()[0]["foreignEditionId"] == "ebook"
+    asyncio.run(worker.tick())  # still blocked: don't loop, tell the user
+    assert len(sent()) == imports and "manual import" in error()
+    with Session(get_engine()) as s:
+        s.delete(s.get(Request, rid)); s.commit()
 
 
 @respx.mock

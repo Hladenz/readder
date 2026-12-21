@@ -44,6 +44,12 @@ function RequestRow({ r, showUser }: { r: Req; showUser: boolean }) {
             <Link to="/profile" className="text-brass hover:text-brass-hi">Check that Amazon accepts the library's emails</Link>.
           </p>
         )}
+        {r.status === "searching" && (r.search_note || r.title_note) && (
+          <div className="mt-4 space-y-1 rounded-lg bg-paper/5 px-3 py-2 text-sm text-dust ring-1 ring-paper/10">
+            {r.search_note && <p>{r.search_note}{r.searched_at && !r.search_note.startsWith("The last search") && ` Last checked ${ago(r.searched_at)}; Readder searches again every day.`}</p>}
+            {r.title_note && <p>{r.title_note}</p>}
+          </div>
+        )}
         {r.error && (r.status === "failed"
           ? <p className="mt-4 rounded-lg bg-rust/10 px-3 py-2 text-sm text-rust ring-1 ring-rust/25">{r.error}</p>
           : <p className="mt-4 rounded-lg bg-paper/5 px-3 py-2 text-sm text-dust ring-1 ring-paper/10">{r.error}</p>)}

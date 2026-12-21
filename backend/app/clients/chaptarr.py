@@ -171,8 +171,8 @@ class ChaptarrClient:
         self.headers = {"X-Api-Key": api_key if api_key is not None else cfg.chaptarr_api_key}
         self.transport = transport
 
-    async def _req(self, method: str, path: str, **kw) -> Any:
-        async with httpx.AsyncClient(headers=self.headers, timeout=30, transport=self.transport) as c:
+    async def _req(self, method: str, path: str, timeout: float = 30, **kw) -> Any:
+        async with httpx.AsyncClient(headers=self.headers, timeout=timeout, transport=self.transport) as c:
             try:
                 r = await c.request(method, self.base + path, **kw)
             except httpx.HTTPError as e:
@@ -220,6 +220,30 @@ class ChaptarrClient:
     async def queue(self) -> list[dict]:
         data = await self._req("GET", "/queue", params={"pageSize": 500, "includeBook": "true"})
         return data.get("records", []) if isinstance(data, dict) else (data or [])
+
+    async def releases(self, book_id: int) -> dict:
+        """Ask every indexer what it has for a book, without downloading. Slow (often 10-60s)."""
+        data = await self._req("GET", "/release", timeout=120, params={"bookId": book_id})
+        return data if isinstance(data, dict) else {"releases": data or []}
+
+    async def import_candidates(self, download_id: str) -> list[dict]:
+        """Files of a finished download, with the book Chaptarr would import each one as."""
+        return await self._req("GET", "/manualimport", params={"downloadId": download_id, "filterExistingFiles": "false"}) or []
+
+    async def import_file(self, file: dict, book: dict) -> dict:
+        """Import a downloaded file as `book`, overriding Chaptarr's own match. Runs in the background there."""
+        editions = book.get("editions") or await self._req("GET", "/edition", params={"bookId": book["id"]}) or []
+        ebooks = [e for e in editions if e.get("isEbook")]
+        edition = next((e for e in ebooks if e.get("monitored")), None) or next(iter(ebooks), None)
+        if not edition:
+            raise ChaptarrError("Chaptarr has no ebook edition to import this download as")
+        clear_cache()
+        return await self.command("ManualImport", importMode="auto", replaceExistingFiles=False, files=[{
+            "path": file["path"], "authorId": book["authorId"], "bookId": book["id"],
+            "editionId": edition["id"], "foreignEditionId": edition["foreignEditionId"],
+            "quality": file["quality"], "indexerFlags": file.get("indexerFlags") or 0,
+            "downloadId": file.get("downloadId"), "disableReleaseSwitching": True,
+        }])
 
     async def root_folders(self) -> list[dict]:
         return await self._req("GET", "/rootfolder") or []

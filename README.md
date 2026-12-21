@@ -140,7 +140,7 @@ Browser (PWA) ──► Readder (FastAPI) ──► Chaptarr API   search, add b
                         └────────────► SQLite         readers and requests
 ```
 
-A background worker polls every `POLL_INTERVAL` seconds and moves each request along: Chaptarr's queue gives download progress and Chaptarr's file count marks the book available. For Kindle delivery, a fuzzy title and author match finds the same book in CWA (via `metadata.db`, or OPDS if not mounted), and CWA's Send to eReader delivers it using the reader's own session.
+A background worker polls every `POLL_INTERVAL` seconds and moves each request along. Books still missing are searched for again once a day, and the Requests page says what was found. Chaptarr's queue gives download progress and Chaptarr's file count marks the book available. For Kindle delivery, a fuzzy title and author match finds the same book in CWA (via `metadata.db`, or OPDS if not mounted), and CWA's Send to eReader delivers it using the reader's own session.
 
 CWA has no JSON login API, so Readder signs in through CWA's normal login form (with its CSRF token) and keeps the resulting session cookie, encrypted, to send books later. If that session expires, the request says so, and the reader just signs in to Readder again.
 

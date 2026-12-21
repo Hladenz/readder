@@ -106,6 +106,7 @@ def _owned(req_id: int, user: User, session: Session) -> Request:
 async def retry(req_id: int, user: User = Depends(current_user), session: Session = Depends(get_session)):
     req = _owned(req_id, user, session)
     req.error, req.attempts, req.updated_at = "", 0, utcnow()
+    req.searched_at, req.search_note = None, ""
     if req.status in (Status.failed, Status.requested, Status.searching):
         try:
             if req.chaptarr_book_id:

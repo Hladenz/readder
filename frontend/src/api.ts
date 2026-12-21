@@ -28,6 +28,7 @@ export type Req = {
   id: number; user_id: number; username: string; foreign_book_id: string; title: string; author: string;
   cover_url: string; overview: string; year: number | null; status: Status; progress: number; error: string;
   created_at: string; updated_at: string; sent_at: string | null; send_to_kindle: boolean;
+  searched_at: string | null; search_note: string; title_note: string;
 };
 
 export class ApiError extends Error { constructor(public status: number, msg: string) { super(msg); } }

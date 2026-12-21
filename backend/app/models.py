@@ -49,5 +49,8 @@ class Request(SQLModel, table=True):
     sent_at: datetime | None = None
     error: str = ""
     attempts: int = 0
+    searched_at: datetime | None = None  # last time the worker checked what the indexers have
+    search_note: str = ""  # what that check found, for the reader
+    title_note: str = ""  # set when Chaptarr lists the book under another title
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

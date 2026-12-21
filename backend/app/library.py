@@ -23,10 +23,42 @@ def _clean(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", s.split(":")[0]).strip()
 
 
+def _segments(title: str) -> list[str]:
+    """Cleaned parts of a title: "Zodiac Academy 3: The Reckoning: A Romance" -> its series, title and subtitle."""
+    title = re.sub(r"\(.*?\)|\[.*?\]", "", title)
+    return [s for s in (_clean(p) for p in title.split(":")) if s]
+
+
+def other_title(wanted: str, listed: str) -> bool:
+    """Is `listed` a genuinely different title (e.g. the original-language one), not just a longer form?"""
+    a, b = _clean(wanted), _clean(listed)
+    if not a or not b:  # non-Latin titles clean to nothing
+        return wanted.strip().lower() != listed.strip().lower()
+    if a in _segments(listed) or b in _segments(wanted):
+        return False
+    return fuzz.token_set_ratio(a, b) < 85
+
+
+def same_book(a: dict, b: dict) -> bool:
+    """Two Chaptarr records for one work (e.g. a Hardcover and a Goodreads id).
+
+    Deliberately strict: same author, same release day, and one's title is a whole part of the other's.
+    """
+    day_a, day_b = (a.get("releaseDate") or "")[:10], (b.get("releaseDate") or "")[:10]
+    if not a.get("authorId") or a.get("authorId") != b.get("authorId") or not day_a or day_a != day_b:
+        return False
+    sa, sb = _segments(a.get("title") or ""), _segments(b.get("title") or "")
+    if not sa or not sb:
+        return False
+    return sa == sb or (len(sa) == 1 and sa[0] in sb) or (len(sb) == 1 and sb[0] in sa)
+
+
 def best_match(candidates: list[dict], title: str, author: str) -> dict | None:
     best, best_score = None, 0.0
     for c in candidates:
         t = fuzz.token_set_ratio(_clean(title), _clean(c["title"]))
+        if _clean(title) in _segments(c["title"])[1:]:  # "Series 3: Title: Subtitle"
+            t = 100
         a = fuzz.token_set_ratio(_clean(author), _clean(c["author"])) if author and c["author"] else 70
         score = t * 0.7 + a * 0.3
         if t >= 85 and score > best_score:
