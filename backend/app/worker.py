@@ -114,7 +114,8 @@ async def search_again(session: Session, chaptarr: ChaptarrClient) -> None:
 async def _import_duplicate(chaptarr: ChaptarrClient, q: dict, book: dict) -> bool:
     """Unblock a download Chaptarr matched to a duplicate record of the requested book. True if an import was started.
 
-    Tried once per download; anything that isn't clearly the same book is left for a person.
+    A download that is cleanly another book Chaptarr has is imported as that book instead, and the
+    requested book is searched again. Tried once per download; anything with rejections is left for a person.
     """
     download_id = q.get("downloadId")
     if q.get("trackedDownloadState") != "importBlocked" or not download_id or download_id in _import_tried:
@@ -127,9 +128,16 @@ async def _import_duplicate(chaptarr: ChaptarrClient, q: dict, book: dict) -> bo
         if not matched or matched == book["id"]:
             return False
         other = await chaptarr.get_book(matched)
-        if other.get("mediaType") != book.get("mediaType") or not same_book(book, other):
+        if other.get("mediaType") != book.get("mediaType"):
             return False
         _import_tried.add(download_id)
+        if not same_book(book, other):
+            # The release was mislabelled: it really is another book Chaptarr knows (e.g. book 12 of a series
+            # grabbed for book 1). Keep the file as that book and look again for the one that was asked for.
+            await chaptarr.import_file(files[0], other)
+            await chaptarr.command("BookSearch", bookIds=[book["id"]])
+            log.info("%s was really %r: imported as that, searching again for %r", q.get("title"), other.get("title"), book.get("title"))
+            return False
         await chaptarr.import_file(files[0], book)
     except ChaptarrError as e:
         log.warning("import of %s: %s", q.get("title"), e)
@@ -173,7 +181,7 @@ async def deliver(session: Session, req: Request, user: User) -> None:
 
 def _due_for_retry(req: Request, now: datetime) -> bool:
     """Failed before reaching the library (not a Kindle send failure), and its next retry slot has come."""
-    if req.status != Status.failed or req.cwa_book_id or req.attempts >= len(AUTO_RETRY_AFTER):
+    if req.status != Status.failed or req.cwa_book_id or req.error == REMOVED or req.attempts >= len(AUTO_RETRY_AFTER):
         return False
     updated = req.updated_at if req.updated_at.tzinfo else req.updated_at.replace(tzinfo=timezone.utc)
     return now - updated >= AUTO_RETRY_AFTER[req.attempts]
@@ -203,6 +211,10 @@ async def retry_failed(session: Session, chaptarr: ChaptarrClient) -> None:
     session.commit()
 
 
+REMOVED = ("Chaptarr no longer has this edition. It was probably removed by a metadata refresh, which often "
+           "happens to box sets and foreign-language editions. Search again to add it back, or request another edition.")
+
+
 async def tick() -> None:
     chaptarr = ChaptarrClient()
     with Session(get_engine()) as session:
@@ -216,9 +228,10 @@ async def tick() -> None:
             return
         try:
             queue = {q.get("bookId"): q for q in await chaptarr.queue()}
+            queue_ok = True
         except ChaptarrError as e:
             log.warning("queue: %s", e)
-            queue = {}
+            queue, queue_ok = {}, False
 
         # Requests that never reached Chaptarr (rate-limited): send one per tick once the pause is over.
         if not paused_for():
@@ -234,7 +247,17 @@ async def tick() -> None:
         for req in reqs:
             try:
                 if req.status in (Status.requested, Status.searching, Status.downloading) and req.chaptarr_book_id:
-                    book = await chaptarr.get_book(req.chaptarr_book_id)
+                    try:
+                        book = await chaptarr.get_book(req.chaptarr_book_id)
+                    except ChaptarrError as e:
+                        if "-> 404" not in str(e):
+                            raise
+                        # Chaptarr dropped the book (a metadata refresh often removes box sets and foreign
+                        # editions). Forget its id so "Search again" adds it back instead of 404ing forever.
+                        req.chaptarr_book_id, req.progress = None, 0.0
+                        _touch(req, Status.failed, REMOVED)
+                        session.add(req)
+                        continue
                     if (book.get("statistics") or {}).get("bookFileCount"):
                         req.progress = 1.0
                         _touch(req, Status.imported)
@@ -243,8 +266,8 @@ async def tick() -> None:
                         req.progress = round(1 - (q.get("sizeleft") or 0) / size, 3) if size else 0.0
                         started = await _import_duplicate(chaptarr, q, book)
                         _touch(req, Status.downloading, "" if started else _import_problem(q))
-                    elif req.status == Status.requested:
-                        _touch(req, Status.searching)
+                    elif req.status == Status.requested or (req.status == Status.downloading and queue_ok):
+                        _touch(req, Status.searching)  # a download that left the queue without importing
                     listed = book.get("title") or ""
                     req.title_note = (
                         f"Chaptarr lists this book as \u201c{listed}\u201d and may be searching for that title. "

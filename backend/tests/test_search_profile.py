@@ -102,3 +102,12 @@ async def test_rate_limit_backs_off_and_caches():
     assert limited.call_count == 1
     await c.lookup("dune"); await c.lookup("Dune ")  # cached, case/space-insensitive
     assert ok.call_count == 1
+
+
+def test_hardcover_edition_preferred_unless_library_has_goodreads_copy():
+    gr = {"foreign_book_id": "gr:1", "title": "Bedlam", "author": "Derek Landy", "votes": 900, "series": ""}
+    hc = {"foreign_book_id": "hc:2", "title": "Bedlam", "author": "Derek Landy", "votes": 10, "series": ""}
+    out = rank_books([dict(gr), dict(hc)], "bedlam")
+    assert len(out) == 1 and out[0]["foreign_book_id"] == "hc:2" and out[0]["votes"] == 900
+    owned = {**gr, "has_file": True, "chaptarr_id": 5}
+    assert rank_books([dict(hc), owned], "bedlam")[0]["foreign_book_id"] == "gr:1"

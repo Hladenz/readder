@@ -149,6 +149,7 @@ export default function Profile({ onLogout }: { onLogout: () => void }) {
           </Card>
         </div>
       </div>
+      <p className="mt-10 text-center text-xs text-dust/70">Readder v{__APP_VERSION__}</p>
     </div>
   );
 }

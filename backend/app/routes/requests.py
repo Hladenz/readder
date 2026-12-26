@@ -33,6 +33,7 @@ class RequestIn(BaseModel):
     overview: str = ""
     year: int | None = None
     send_to_kindle: bool = True
+    for_user_id: int | None = None  # admins only: request on someone else's behalf
 
 
 def out(r: Request, users: dict[int, str]) -> dict:
@@ -56,12 +57,19 @@ def list_requests(scope: str = "mine", user: User = Depends(current_user), sessi
 
 @router.post("", status_code=201)
 async def create(body: RequestIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    if body.for_user_id is not None and body.for_user_id != user.id:
+        if not user.is_admin:
+            raise HTTPException(403, "Only admins can request for someone else")
+        target = session.get(User, body.for_user_id)
+        if not target:
+            raise HTTPException(404, "User not found")
+        user = target
     existing = session.exec(
         select(Request).where(Request.foreign_book_id == body.foreign_book_id, Request.user_id == user.id)
     ).first()
     if existing and existing.status != Status.failed:
-        raise HTTPException(409, "You already requested this book")
-    req = existing or Request(user_id=user.id, **body.model_dump())
+        raise HTTPException(409, f"{user.username} already requested this book")
+    req = existing or Request(user_id=user.id, **body.model_dump(exclude={"for_user_id"}))
     req.status, req.error, req.attempts, req.updated_at = Status.requested, "", 0, utcnow()
     try:
         await submit(req)

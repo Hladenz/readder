@@ -56,21 +56,31 @@ def is_junk(title: str, author: str) -> bool:
     return bool(JUNK_RE.search(title)) or _norm(author) in JUNK_AUTHORS
 
 
+def _edition_rank(b: dict) -> tuple:
+    """Which of two listings of one work to keep: in the library with a file, known to Chaptarr, from Hardcover."""
+    return (bool(b.get("has_file")), bool(b.get("chaptarr_id")), str(b.get("foreign_book_id", "")).startswith("hc:"))
+
+
 def rank_books(books: list[dict], query: str) -> list[dict]:
     """Books are normalized dicts (see clients.chaptarr.normalize_book) with 'title', 'author', 'series', 'votes'."""
     q = _norm(query)
     is_isbn = bool(re.fullmatch(r"[\d\- ]{10,17}x?", query.strip(), re.I))
     max_votes = max((b.get("votes") or 0 for b in books), default=0) or 1
     titles = {_norm(b["title"]) for b in books} | {_norm(b.get("series") or "") for b in books} | {q}
-    # Same work listed twice (e.g. a Goodreads and a Hardcover id): keep the first, but keep the best popularity.
+    # Same work listed twice (e.g. a Goodreads and a Hardcover id): keep one, with the best popularity.
+    # Prefer the copy already in the library, then the Hardcover edition: Goodreads ids are more often box
+    # sets or translations, and Chaptarr's metadata refreshes tend to drop them later.
     merged: dict[tuple, dict] = {}
     for b in books:
         key = (_norm(b["title"]), _norm(b["author"]))
         if key in merged:
+            if _edition_rank(b) > _edition_rank(merged[key]):
+                merged[key], b = b, merged[key]
             m = merged[key]
             m["votes"] = max(m.get("votes") or 0, b.get("votes") or 0)
             m["rating"] = m.get("rating") or b.get("rating")
             m["year"] = m.get("year") or b.get("year")
+            m["release_date"] = m.get("release_date") or b.get("release_date") or ""
             m["has_file"] = m.get("has_file") or b.get("has_file")
         else:
             merged[key] = b

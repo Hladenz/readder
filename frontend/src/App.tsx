@@ -56,6 +56,7 @@ export default function App() {
             <p className="truncate text-xs text-dust">{me.kindle_email || "Set up Kindle delivery"}</p>
           </div>
         </NavLink>
+        <p className="mt-3 px-1 text-xs text-dust/60">Readder v{__APP_VERSION__}</p>
       </aside>
 
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-paper/5 bg-ink/80 px-5 pt-[max(env(safe-area-inset-top),12px)] pb-3 backdrop-blur-lg lg:hidden">

@@ -81,6 +81,7 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
         "overview": book.get("overview") or "",
         "cover_url": _cover(book),
         "year": int(release[:4]) if release[:4].isdigit() else None,
+        "release_date": release[:10] if release[:4].isdigit() else "",
         "rating": (book.get("ratings") or {}).get("value"),
         "pages": book.get("pageCount"),
         "genres": book.get("genres") or [],

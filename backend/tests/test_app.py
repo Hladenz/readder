@@ -289,8 +289,10 @@ def test_series_prefixed_titles():
 
 
 @respx.mock
-@pytest.mark.parametrize("other,imports", [(DUPLICATE, 1), ({**DUPLICATE, "title": "Zodiac Academy 7: Heartless Sky"}, 0)])
-def test_blocked_import_of_duplicate_is_resolved_once(other, imports):
+# A duplicate of the requested book is imported as the requested book. A download that is really another
+# book (mislabelled release) is imported as that book, and the requested one is searched for again.
+@pytest.mark.parametrize("other,into", [(DUPLICATE, 31), ({**DUPLICATE, "title": "Zodiac Academy 7: Heartless Sky"}, 70)])
+def test_blocked_import_of_duplicate_is_resolved_once(other, into):
     import asyncio
     import json
     from app.models import User
@@ -316,12 +318,14 @@ def test_blocked_import_of_duplicate_is_resolved_once(other, imports):
         with Session(get_engine()) as s:
             return s.get(Request, rid).error
 
+    def searched():
+        return [b for b in (json.loads(c.request.content) for c in cmd.calls) if b["name"] == "BookSearch" and b["bookIds"] == [31]]
+
     asyncio.run(worker.tick())
-    assert len(sent()) == imports and bool(error()) == (not imports)
-    if imports:
-        assert sent()[0]["bookId"] == 31 and sent()[0]["foreignEditionId"] == "ebook"
+    assert len(sent()) == 1 and sent()[0]["bookId"] == into and sent()[0]["foreignEditionId"] == "ebook"
+    assert bool(searched()) == (into != 31) and bool(error()) == (into != 31)
     asyncio.run(worker.tick())  # still blocked: don't loop, tell the user
-    assert len(sent()) == imports and "manual import" in error()
+    assert len(sent()) == 1 and "manual import" in error()
     with Session(get_engine()) as s:
         s.delete(s.get(Request, rid)); s.commit()
 
@@ -340,3 +344,60 @@ def test_search_skips_lookup_when_search_is_enough():
         assert c.post("/api/auth/login", json={"username": "will", "password": "pw"}).status_code == 200
         assert len(c.get("/api/books/search", params={"q": "dune"}).json()["books"]) == 6
     assert not lookup.calls
+
+
+def test_request_on_behalf_of_someone_else(monkeypatch):
+    from app.models import User
+    from app.routes import requests as routes
+    from app.security import current_user
+
+    async def fake_submit(req):
+        req.chaptarr_book_id = 5
+    monkeypatch.setattr(routes, "submit", fake_submit)
+    with Session(get_engine()) as s:
+        admin, reader, other = User(username="boss", is_admin=True), User(username="ann"), User(username="bob")
+        s.add_all([admin, reader, other]); s.commit()
+        for u in (admin, reader, other):
+            s.refresh(u)
+        s.expunge_all()
+    book = {"foreign_book_id": "behalf-1", "title": "Emma", "author": "Jane Austen"}
+    with TestClient(app) as c:
+        try:
+            app.dependency_overrides[current_user] = lambda: admin
+            r = c.post("/api/requests", json={**book, "for_user_id": reader.id})
+            assert r.status_code == 201, r.text
+            assert r.json()["user_id"] == reader.id and r.json()["username"] == "ann"
+            assert c.post("/api/requests", json={**book, "for_user_id": reader.id}).status_code == 409
+            assert c.post("/api/requests", json={**book, "for_user_id": 99999}).status_code == 404
+            # the admin can still request the same book for themselves
+            assert c.post("/api/requests", json=book).status_code == 201
+
+            app.dependency_overrides[current_user] = lambda: other
+            assert c.post("/api/requests", json={**book, "for_user_id": reader.id}).status_code == 403
+            # someone else already asked for it: bob can still get his own copy
+            assert c.post("/api/requests", json=book).status_code == 201
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+
+
+@respx.mock
+def test_book_removed_from_chaptarr_and_stale_download():
+    import asyncio
+    from app.models import User
+    respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": []})
+    respx.get("http://chaptarr/api/v1/book/404404").respond(404, json={"title": "Not Found"})
+    respx.get("http://chaptarr/api/v1/book/505505").respond(200, json={"id": 505505, "statistics": {"bookFileCount": 0}})
+    respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})  # other tests' requests
+    respx.post("http://chaptarr/api/v1/command").respond(201, json={})
+    respx.get(url__regex=r"http://chaptarr/api/v1/release.*").respond(200, json=[])
+    with Session(get_engine()) as s:
+        uid = s.exec(__import__("sqlmodel").select(User)).first().id
+        gone = Request(user_id=uid, foreign_book_id="gr:gone", title="Box Set", chaptarr_book_id=404404, status=Status.searching)
+        stale = Request(user_id=uid, foreign_book_id="hc:stale", title="Stale", chaptarr_book_id=505505, status=Status.downloading)
+        s.add(gone); s.add(stale); s.commit(); gid, sid = gone.id, stale.id
+    asyncio.run(worker.tick())
+    asyncio.run(worker.tick())  # removed editions are not retried on their own
+    with Session(get_engine()) as s:
+        g = s.get(Request, gid)
+        assert g.status == Status.failed and g.error == worker.REMOVED and g.chaptarr_book_id is None
+        assert s.get(Request, sid).status == Status.searching

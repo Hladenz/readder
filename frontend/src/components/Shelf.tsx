@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, UserRound } from "lucide-react";
-import { authorPath, seriesLabel, type Author, type Book } from "../api";
+import { authorPath, comingOn, seriesLabel, type Author, type Book } from "../api";
 import Cover from "./Cover";
 import { StatusPill } from "./StatusTrail";
 
@@ -12,8 +12,9 @@ export function BookTile({ b, onOpen }: { b: Book; onOpen: (b: Book) => void }) 
       <div className="relative z-[1] transition-transform duration-200 group-hover:-translate-y-1.5 group-focus-visible:-translate-y-1.5">
         <Cover src={b.cover_url} title={b.title} author={b.author} />
         <div className="absolute top-2 left-2">
-          {b.request ? <StatusPill status={b.request.status} small />
-            : b.has_file ? <span className="rounded-full bg-paper/90 px-2 py-0.5 text-[11px] font-semibold text-ink">Available</span> : null}
+          {b.request?.mine ? <StatusPill status={b.request.status} small />
+            : b.has_file ? <span className="rounded-full bg-paper/90 px-2 py-0.5 text-[11px] font-semibold text-ink">Available</span>
+            : comingOn(b) ? <span className="rounded-full bg-brass/90 px-2 py-0.5 text-[11px] font-semibold text-ink">Coming {comingOn(b)}</span> : null}
         </div>
       </div>
       <p className="mt-6 line-clamp-2 font-serif text-[15px] leading-snug font-medium">{b.title}</p>

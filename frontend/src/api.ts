@@ -2,7 +2,7 @@ export type User = { id: number; username: string; is_admin: boolean; kindle_ema
 export type Status = "requested" | "searching" | "downloading" | "imported" | "in_library" | "sent" | "failed";
 export type Book = {
   foreign_book_id: string; title: string; author: string; author_id: number | null; foreign_author_id: string;
-  overview: string; cover_url: string; year: number | null; rating: number | null; votes: number;
+  overview: string; cover_url: string; year: number | null; release_date?: string; rating: number | null; votes: number;
   pages: number | null; genres: string[]; has_file: boolean; series: string; series_number: number | null;
   request: { id: number; status: Status; mine: boolean } | null;
 };
@@ -24,6 +24,12 @@ export const requestBody = (b: Book, send_to_kindle = true) => ({
   foreign_book_id: b.foreign_book_id, title: b.title, author: b.author, cover_url: b.cover_url,
   overview: b.overview, year: b.year, send_to_kindle,
 });
+/** The release date if it's still in the future, nicely formatted; otherwise null. */
+export const comingOn = (b: Pick<Book, "release_date">) => {
+  const d = b.release_date ? new Date(b.release_date + "T00:00:00") : null;
+  if (!d || isNaN(+d) || d <= new Date()) return null;
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+};
 export type Req = {
   id: number; user_id: number; username: string; foreign_book_id: string; title: string; author: string;
   cover_url: string; overview: string; year: number | null; status: Status; progress: number; error: string;
