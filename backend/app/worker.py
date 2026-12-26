@@ -135,6 +135,8 @@ async def _import_duplicate(chaptarr: ChaptarrClient, q: dict, book: dict) -> bo
             # The release was mislabelled: it really is another book Chaptarr knows (e.g. book 12 of a series
             # grabbed for book 1). Keep the file as that book and look again for the one that was asked for.
             await chaptarr.import_file(files[0], other)
+            if q.get("id"):  # or Chaptarr grabs the same mislabelled release for this book again
+                await chaptarr.blocklist(q["id"])
             await chaptarr.command("BookSearch", bookIds=[book["id"]])
             log.info("%s was really %r: imported as that, searching again for %r", q.get("title"), other.get("title"), book.get("title"))
             return False

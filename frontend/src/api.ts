@@ -2,7 +2,7 @@ export type User = { id: number; username: string; is_admin: boolean; kindle_ema
 export type Status = "requested" | "searching" | "downloading" | "imported" | "in_library" | "sent" | "failed";
 export type Book = {
   foreign_book_id: string; title: string; author: string; author_id: number | null; foreign_author_id: string;
-  overview: string; cover_url: string; year: number | null; release_date?: string; rating: number | null; votes: number;
+  overview: string; cover_url: string; year: number | null; release_date?: string; extra?: boolean; rating: number | null; votes: number;
   pages: number | null; genres: string[]; has_file: boolean; series: string; series_number: number | null;
   request: { id: number; status: Status; mine: boolean } | null;
 };

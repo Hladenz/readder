@@ -60,7 +60,7 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
     author = book.get("author") or {}
     release = book.get("releaseDate") or ""
     stats = book.get("statistics") or {}
-    from ..search import split_series
+    from ..search import is_extra, split_series
 
     title, series, number = split_series(book.get("title") or "", book.get("seriesTitle") or "")
     if not release:  # Chaptarr sometimes only dates the editions
@@ -73,6 +73,8 @@ def normalize_book(book: dict, author_names: dict[int, str] | None = None) -> di
         "series": series,
         "series_number": number,
         "omnibus": bool(book.get("isOmnibus")),
+        "extra": is_extra(book.get("title") or "", bool(book.get("isOmnibus"))),
+        "extra": is_extra(book.get("title") or "", bool(book.get("isOmnibus"))),
         "author": author.get("authorName") or (author_names or {}).get(book.get("authorId"), "") or book.get("authorTitle") or "",
         "author_id": book.get("authorId") or author.get("id") or None,
         "foreign_author_id": str(author.get("foreignAuthorId") or ""),
@@ -245,6 +247,10 @@ class ChaptarrClient:
             "quality": file["quality"], "indexerFlags": file.get("indexerFlags") or 0,
             "downloadId": file.get("downloadId"), "disableReleaseSwitching": True,
         }])
+
+    async def blocklist(self, queue_id: int) -> None:
+        """Drop a release from the queue and blocklist it, so it isn't grabbed again for the same book."""
+        await self._req("DELETE", f"/queue/{queue_id}", params={"removeFromClient": "false", "blocklist": "true", "skipRedownload": "true"})
 
     async def root_folders(self) -> list[dict]:
         return await self._req("GET", "/rootfolder") or []

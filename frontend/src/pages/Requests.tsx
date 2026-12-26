@@ -72,7 +72,7 @@ const GROUPS = [
   { key: "failed", label: "Need attention", statuses: ["failed"] },
 ] as const;
 type Group = (typeof GROUPS)[number]["key"] | "all";
-const SORTS = { newest: "Newest first", oldest: "Oldest first", updated: "Recently updated", title: "Title A–Z" } as const;
+const SORTS = { newest: "Newest first", oldest: "Oldest first", updated: "Recently updated", title: "Title Aâ€“Z" } as const;
 
 export default function Requests() {
   const me = useMe();

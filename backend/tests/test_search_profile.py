@@ -111,3 +111,13 @@ def test_hardcover_edition_preferred_unless_library_has_goodreads_copy():
     assert len(out) == 1 and out[0]["foreign_book_id"] == "hc:2" and out[0]["votes"] == 900
     owned = {**gr, "has_file": True, "chaptarr_id": 5}
     assert rank_books([dict(hc), owned], "bedlam")[0]["foreign_book_id"] == "gr:1"
+
+
+def test_extras_are_flagged_but_real_books_are_not():
+    from app.search import is_extra
+    for t in ["No Plan B: Free eBook Sampler", "Jack Reacher Complete Series Set (30 Books)", "The Sentinel (Special Edition)",
+              "Reacher: The Stories Behind the Stories", "XXL-Leseprobe", "Jack Reacher Band 1-3", "Clifton Forge Series, #1-6",
+              "Past tense ; Hope on the inside", "Reader's Digest Select Editions, volume 365"]:
+        assert is_extra(t), t
+    for t in ["Make Me", "61 Hours", "Catch-22", "11/22/63", "1984", "Sunrise on the Reaping", "Jack Reacher: A Mysterious Profile"]:
+        assert not is_extra(t), t

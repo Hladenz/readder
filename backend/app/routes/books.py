@@ -128,7 +128,7 @@ async def discover(user: User = Depends(current_user), session: Session = Depend
     def score(b):
         return (b["author"].lower() in my_authors, weight[b["author_id"]], b["votes"], b["rating"] or 0)
 
-    recs = [b for b in missing if b["foreign_book_id"] not in requested and b["cover_url"]]
+    recs = [b for b in missing if b["foreign_book_id"] not in requested and b["cover_url"] and not b.get("extra")]
     recs.sort(key=score, reverse=True)
     seen, recommended = Counter(), []
     for b in recs:  # at most 3 per author so the row stays varied

@@ -25,7 +25,13 @@ export default function Author() {
     mutationFn: (on: boolean) => api<A>(`/authors/${id}/follow?follow=${on}`, { method: "POST" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["author", path] }),
   });
-  const missing = useMemo(() => (q.data?.books ?? []).filter((b) => !b.has_file && !b.request), [q.data]);
+  const [showExtras, setShowExtras] = useState(false);
+  // Samplers, box sets, special editions and companions aren't books to go and find: hidden unless asked for
+  // (or already in the library), and never part of "Request all missing".
+  const all = q.data?.books ?? [];
+  const extras = all.filter((b) => b.extra && !b.has_file && !b.request?.mine);
+  const books = showExtras ? all : all.filter((b) => !extras.includes(b));
+  const missing = useMemo(() => (q.data?.books ?? []).filter((b) => !b.has_file && !b.request && !b.extra), [q.data]);
   const requestAll = useMutation({
     mutationFn: () => api<{ requested: number; skipped: number; errors: string[] }>("/requests/bulk", { method: "POST", json: { books: missing.slice(0, 30).map((b) => requestBody(b)) } }),
     onSuccess: () => { for (const k of ["author", "requests", "discover"]) qc.invalidateQueries({ queryKey: [k] }); },
@@ -33,7 +39,7 @@ export default function Author() {
 
   if (q.isLoading) return <RowSkeleton />;
   if (q.error) return <p className="text-rust">{(q.error as Error).message}</p>;
-  const { author: a, books } = q.data!;
+  const { author: a } = q.data!;
   const shown = books.filter((b) => filter === "all" || (filter === "available" ? b.has_file : !b.has_file));
   const available = books.filter((b) => b.has_file).length;
   const bioText = a.overview.replace(/<[^>]+>/g, " ").trim();
@@ -99,6 +105,12 @@ export default function Author() {
           {chip("available", "Available", available)}
           {chip("missing", "Not yet", books.length - available)}
         </div>
+        {extras.length > 0 && (
+          <label className="-mt-4 mb-6 flex w-fit cursor-pointer items-center gap-2 text-sm text-dust">
+            <input type="checkbox" checked={showExtras} onChange={(e) => setShowExtras(e.target.checked)} className="size-4 accent-[#c9a35c]" />
+            Show {extras.length} sampler{extras.length === 1 ? "" : "s"}, box set{extras.length === 1 ? "" : "s"} and special edition{extras.length === 1 ? "" : "s"}
+          </label>
+        )}
         {shown.length ? <BookGrid books={shown} onOpen={setOpen} /> : <p className="text-dust">No books here.</p>}
       </section>
       </div>

@@ -20,6 +20,14 @@ JUNK_RE = re.compile(
     re.I,
 )
 COLLECTION_RE = re.compile(r"\b(box(ed)? set|books? \d+\s*[-–]\s*\d+|collection|omnibus|complete series|trilogy set)\b", re.I)
+# Listings that aren't a book to go and find: samplers, sets, special editions, companions, compilations.
+EXTRA_RE = re.compile(
+    r"\b(sampler|leseprobe|preview|excerpt|free e-?book|special edition|collector'?s edition|deluxe edition|"
+    r"anniversary edition|box(ed)? set|complete series|series set|books? set|\d+[- ]books?\b|collection \d+|omnibus|"
+    r"(books?|band|b\u00e4nde|nos?\.?) ?\d+ ?[-\u2013] ?\d+|behind the stories|companion|select editions|reader'?s digest)\b"
+    r"|#\d+ ?[-\u2013] ?\d+",
+    re.I,
+)
 PART_RE = re.compile(r"\bpart \d+ of \d+\b", re.I)
 
 
@@ -54,6 +62,11 @@ def is_placeholder_author(author: str, titles: set[str]) -> bool:
 
 def is_junk(title: str, author: str) -> bool:
     return bool(JUNK_RE.search(title)) or _norm(author) in JUNK_AUTHORS
+
+
+def is_extra(title: str, omnibus: bool = False) -> bool:
+    """A sampler, box set, special edition, companion or multi-title compilation rather than a book itself."""
+    return omnibus or bool(EXTRA_RE.search(title) or COLLECTION_RE.search(title)) or ";" in title
 
 
 def _edition_rank(b: dict) -> tuple:

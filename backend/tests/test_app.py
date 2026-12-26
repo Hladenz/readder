@@ -298,7 +298,8 @@ def test_blocked_import_of_duplicate_is_resolved_once(other, into):
     from app.models import User
     worker._import_tried.clear()
     respx.get("http://chaptarr/api/v1/queue").respond(200, json={"records": [
-        {"bookId": 31, "downloadId": "d1", "size": 1, "sizeleft": 0, "trackedDownloadState": "importBlocked"}]})
+        {"id": 77, "bookId": 31, "downloadId": "d1", "size": 1, "sizeleft": 0, "trackedDownloadState": "importBlocked"}]})
+    blocked = respx.delete(url__regex=r"http://chaptarr/api/v1/queue/77.*").respond(200)
     respx.get("http://chaptarr/api/v1/book/31").respond(200, json=RECKONING)
     respx.get("http://chaptarr/api/v1/book/70").respond(200, json=other)
     respx.get(url__regex=r"http://chaptarr/api/v1/book/\d+$").respond(200, json={"statistics": {"bookFileCount": 0}})
@@ -324,6 +325,7 @@ def test_blocked_import_of_duplicate_is_resolved_once(other, into):
     asyncio.run(worker.tick())
     assert len(sent()) == 1 and sent()[0]["bookId"] == into and sent()[0]["foreignEditionId"] == "ebook"
     assert bool(searched()) == (into != 31) and bool(error()) == (into != 31)
+    assert blocked.called == (into != 31) and (not blocked.called or "blocklist=true" in str(blocked.calls[0].request.url))
     asyncio.run(worker.tick())  # still blocked: don't loop, tell the user
     assert len(sent()) == 1 and "manual import" in error()
     with Session(get_engine()) as s:
